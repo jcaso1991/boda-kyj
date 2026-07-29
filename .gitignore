@@ -1,0 +1,15 @@
+node_modules/
+uploads/*
+!uploads/.gitkeep
+data/guests.json
+data/users.json
+logs/
+.env
+nohup.out
+*.log
+.DS_Store
+*.HEIC
+*.jpeg
+*.JPG
+*.jpg
+*.png

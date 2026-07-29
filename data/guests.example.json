@@ -1,0 +1,22 @@
+[
+  {
+    "id": 1,
+    "name": "Familia Ejemplo",
+    "names": "Nombre1, Nombre2",
+    "email": "",
+    "phone": "",
+    "status": "pending",
+    "attendees": 2,
+    "intolerances": "",
+    "allergies": "",
+    "transportNeeded": false,
+    "songSuggestion": "",
+    "message": "",
+    "confirmedAt": null,
+    "invitees": [
+      { "name": "Nombre1", "status": "pending", "intolerances": "", "allergies": "", "travelQuote": null },
+      { "name": "Nombre2", "status": "pending", "intolerances": "", "allergies": "", "travelQuote": null }
+    ],
+    "travelQuote": null
+  }
+]

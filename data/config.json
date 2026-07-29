@@ -1,0 +1,169 @@
+{
+  "siteTitle": "Karla & Javier - Nuestra Boda",
+  "names": {
+    "name1": "Karla",
+    "name2": "Javier"
+  },
+  "backgroundImage": "/uploads/1785269545759-IMG3.JPG",
+  "backgroundSettings": {
+    "scale": 1,
+    "blur": 7,
+    "brightness": 100,
+    "contrast": 100,
+    "saturation": 100,
+    "grayscale": 0,
+    "sepia": 0,
+    "posX": 50,
+    "posY": 35,
+    "rotation": 0,
+    "overlayOpacity": 40,
+    "focusBlur": true,
+    "focusSize": 55,
+    "focusX": 50,
+    "focusY": 40,
+    "focusShape": "ellipse"
+  },
+  "backgroundMobileSettings": {
+    "scale": 1.2,
+    "blur": 0,
+    "brightness": 100,
+    "contrast": 100,
+    "saturation": 100,
+    "grayscale": 0,
+    "sepia": 0,
+    "posX": 50,
+    "posY": 40,
+    "rotation": 0,
+    "overlayOpacity": 40
+  },
+  "hero": {
+    "title": "** Nos Casamos**",
+    "subtitle": "K & J",
+    "date": "08-11-2027",
+    "showCountdown": true,
+    "weddingDate": "2027-05-15T17:00:00",
+    "height": 100
+  },
+  "quote": {
+    "text": "test HTML",
+    "author": "Mahatma Gandhi"
+  },
+  "ceremony": {
+    "title": "Ceremonia",
+    "date": "Sábado 15 de Mayo de 2027",
+    "time": "17:00",
+    "venue": "Iglesia de Santa María",
+    "address": "Plaza Mayor, 1 - Barcelona",
+    "mapsUrl": "https://maps.google.com",
+    "show": true,
+    "images": []
+  },
+  "celebration": {
+    "title": "Celebración",
+    "date": "Sábado 15 de Mayo de 2027",
+    "time": "20:00",
+    "venue": "Finca El Robledal",
+    "address": "Carretera de la Sierra, Km 5 - Barcelona",
+    "mapsUrl": "https://maps.google.com",
+    "show": true,
+    "images": []
+  },
+  "rsvp": {
+    "title": "Confirmación de asistencia",
+    "description": "Es importante que confirmes tu asistencia antes del 15 de Abril.",
+    "deadline": "2027-04-15"
+  },
+  "gallery": {
+    "title": "Nuestra historia",
+    "description": "Momentos que guardamos en el corazón",
+    "photos": [],
+    "show": true
+  },
+  "party": {
+    "title": "La Fiesta",
+    "description": "La Fiesta\n      Hagamos juntos una fiesta única\n      \n        \n        \n          👔\n          Dress Code\n          Cóctel / Formal. ¡Ven elegante!\n        \n        \n        \n        \n          🎵\n          Música\n          ¿Qué canción no puede faltar?\n        \n        \n        \n        \n          💡\n          Tips y Notas\n          Habrá transporte&nbsp;",
+    "dresscode": {
+      "title": "Dress Code",
+      "description": "Cóctel / Formal. ¡Ven elegante!",
+      "show": true
+    },
+    "music": {
+      "title": "Música",
+      "description": "¿Qué canción no puede faltar?",
+      "show": true
+    },
+    "tips": {
+      "title": "Tips y Notas",
+      "description": "Habrá transporte de vuelta disponible. Confirma si lo necesitas en el formulario de asistencia.",
+      "show": true
+    }
+  },
+  "gifts": {
+    "title": "Regalos",
+    "description": "Si deseáis hacernos un regalo, podéis colaborar con nuestra luna de miel.",
+    "iban": "ES00 0000 0000 0000 0000 0000",
+    "show": true
+  },
+  "hashtag": {
+    "text": "#BodaKJ2027",
+    "show": true
+  },
+  "sharing": {
+    "title": "Comparte nuestra invitación",
+    "description": "Envía el link de nuestra boda a través de WhatsApp, correo electrónico, redes sociales o cualquier plataforma digital.",
+    "customLink": "",
+    "show": true
+  },
+  "hotels": {
+    "title": "Hoteles",
+    "description": "Alojamientos recomendados cerca de la celebración para tus invitados.",
+    "show": true,
+    "items": [
+      {
+        "name": "Hotel Ejemplo",
+        "address": "Calle Principal, 123 - Barcelona",
+        "phone": "+34 900 000 000",
+        "web": "https://www.hotel-ejemplo.com",
+        "notes": "A 5 min de la celebración"
+      }
+    ]
+  },
+  "footer": {
+    "text": "K & J",
+    "musicEnabled": true
+  },
+  "colors": {
+    "primary": "#8B7355",
+    "secondary": "#D4A574",
+    "accent": "#C9A96E",
+    "background": "#FDF8F4",
+    "text": "#4A3728",
+    "textLight": "#8B7355",
+    "white": "#FFFFFF",
+    "dark": "#3B2F2F",
+    "navText": "#fff"
+  },
+  "fonts": {
+    "heading": "'Playfair Display', serif",
+    "body": "'Lato', sans-serif",
+    "script": "'Great Vibes', cursive"
+  },
+  "couplePhoto": "",
+  "musicUrl": "",
+  "whatsapp": {
+    "link": "http://localhost:1088",
+    "message": "Hola {names}!\n\nEstais invitados a nuestra boda K & J.\n\nConfirma tu asistencia aqui:\n{link}"
+  },
+  "sectionSettings": {
+    "party": {
+      "html": "\n      <h2 class=\"section-title\">La Fiesta</h2>\n      <p class=\"section-subtitle\">Hagamos juntos una fiesta única</p>\n      <div class=\"party-grid\">\n        \n        <div class=\"party-card\">\n          <div class=\"party-card-icon\">👔</div>\n          <h3>Dress Code</h3>\n          <p>Cóctel / Formal. ¡Ven elegante!</p>\n        </div>\n        \n        \n        <div class=\"party-card\">\n          <div class=\"party-card-icon\">🎵</div>\n          <h3>Música</h3>\n          <p>¿Qué canción no puede faltar?</p>\n        </div>\n        \n        \n        <div class=\"party-card\">\n          <div class=\"party-card-icon\">💡</div>\n          <h3>Tips y Notas</h3>\n          <p>Habrá transporte&nbsp;</p>\n        </div>\n        \n      </div>\n    "
+    },
+    "quote": {
+      "html": "<p>test HTML</p>",
+      "padding": 80
+    }
+  },
+  "previewColors": {
+    "navColor": "#fff"
+  }
+}

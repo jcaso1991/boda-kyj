@@ -1,0 +1,1022 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="<%- config.colors.primary %>">
+  <meta property="og:title" content="<%= config.names.name1 %> & <%= config.names.name2 %> - ¡Nos casamos!">
+  <meta property="og:description" content="<%= config.hero.date %> - <%= config.ceremony.venue %>">
+  <meta property="og:image" content="<%= config.backgroundImage ? config.backgroundImage : '' %>">
+  <meta property="og:url" content="">
+  <meta property="og:type" content="website">
+  <title><%= config.siteTitle %></title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Lato:wght@300;400;700&family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --primary: <%- config.colors.primary %>;
+      --secondary: <%- config.colors.secondary %>;
+      --accent: <%- config.colors.accent %>;
+      --bg: <%- config.colors.background %>;
+      --text: <%- config.colors.text %>;
+      --text-light: <%- config.colors.textLight %>;
+      --white: <%- config.colors.white %>;
+      --dark: <%- config.colors.dark %>;
+      --heading: <%- config.fonts.heading %>;
+      --body: <%- config.fonts.body %>;
+      --script: <%- config.fonts.script %>;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html {
+      scroll-behavior: smooth;
+      -webkit-overflow-scrolling: touch;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      font-family: var(--body);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    img { max-width: 100%; height: auto; }
+    .bg-decor {
+      position: fixed;
+      top: 0; left: 0; width: 100%; height: 100%;
+      pointer-events: none; z-index: 0;
+      opacity: 0.04;
+      background-image: radial-gradient(var(--primary) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+    section { position: relative; z-index: 1; }
+    .container { max-width: 900px; margin: 0 auto; padding: 0 20px; }
+    .section-padding { padding: 60px 0; }
+
+    .hero {
+      min-height: <%= config.hero.height || 100 %>vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 80px 20px 40px;
+      position: relative;
+      overflow: hidden;
+      background-color: var(--primary);
+      color: #fff;
+    }
+    .hero::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      <% if (config.backgroundImage) { %>
+      /* Desktop settings */
+      background-image: url('<%- config.backgroundImage %>');
+      background-size: cover;
+      background-position: <%= config.backgroundSettings.posX || 50 %>% <%= config.backgroundSettings.posY || 35 %>%;
+      background-repeat: no-repeat;
+      <% if ((config.backgroundSettings.scale || 1) !== 1) { %>
+      background-size: <%= (config.backgroundSettings.scale || 1) * 100 %>%;
+      <% } %>
+      filter: blur(<%= config.backgroundSettings.blur || 0 %>px)
+              brightness(<%= (config.backgroundSettings.brightness || 100) / 100 %>)
+              contrast(<%= (config.backgroundSettings.contrast || 100) / 100 %>)
+              saturate(<%= (config.backgroundSettings.saturation || 100) / 100 %>)
+              <% if (config.backgroundSettings.grayscale > 0) { %>grayscale(<%= config.backgroundSettings.grayscale %>%)<% } %>
+              <% if (config.backgroundSettings.sepia > 0) { %>sepia(<%= config.backgroundSettings.sepia %>%)<% } %>;
+      -webkit-filter: blur(<%= config.backgroundSettings.blur || 0 %>px)
+              brightness(<%= (config.backgroundSettings.brightness || 100) / 100 %>)
+              contrast(<%= (config.backgroundSettings.contrast || 100) / 100 %>)
+              saturate(<%= (config.backgroundSettings.saturation || 100) / 100 %>)
+              <% if (config.backgroundSettings.grayscale > 0) { %>grayscale(<%= config.backgroundSettings.grayscale %>%)<% } %>
+              <% if (config.backgroundSettings.sepia > 0) { %>sepia(<%= config.backgroundSettings.sepia %>%)<% } %>;
+      transform: rotate(<%= config.backgroundSettings.rotation || 0 %>deg)<% if (config.backgroundSettings.rotation > 0) { %> scale(1.3)<% } %>;
+      -webkit-transform: rotate(<%= config.backgroundSettings.rotation || 0 %>deg)<% if (config.backgroundSettings.rotation > 0) { %> scale(1.3)<% } %>;
+      <% } else { %>
+      background: linear-gradient(135deg, var(--primary) 0%, var(--dark) 100%);
+      <% } %>
+      z-index: 0;
+    }
+    .hero > * {
+      position: relative;
+      z-index: 1;
+    }
+    .hero-date {
+      font-size: 1.1rem;
+      letter-spacing: 4px;
+      text-transform: uppercase;
+      margin-bottom: 20px;
+      opacity: 0.9;
+      font-weight: 300;
+    }
+    .hero-names {
+      font-family: var(--script);
+      font-size: clamp(3rem, 8vw, 6rem);
+      line-height: 1.2;
+      margin-bottom: 20px;
+      font-weight: 400;
+    }
+    .hero-names .and { display: block; font-size: 0.5em; line-height: 1; }
+    .hero-subtitle {
+      font-size: 1.4rem;
+      font-weight: 300;
+      letter-spacing: 6px;
+      text-transform: uppercase;
+      opacity: 0.85;
+      margin-bottom: 40px;
+    }
+    .hero-scroll {
+      animation: bounce 2s infinite;
+      cursor: pointer;
+      margin-top: 40px;
+      font-size: 2rem;
+      opacity: 0.7;
+    }
+    @keyframes bounce {
+      0%, 20%, 50%, 80%, 100% { transform: translateY(0); }
+      40% { transform: translateY(-20px); }
+      60% { transform: translateY(-10px); }
+    }
+
+    .quote-section {
+      text-align: center;
+      padding: 50px 24px;
+      background: var(--white);
+    }
+    .quote-text {
+      font-family: var(--heading);
+      font-size: 1.5rem;
+      font-style: italic;
+      color: var(--text-light);
+      max-width: 600px;
+      margin: 0 auto 20px;
+      line-height: 1.8;
+    }
+    .quote-author {
+      font-size: 0.9rem;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      color: var(--primary);
+    }
+
+    .countdown-section {
+      text-align: center;
+      padding: 60px 24px;
+      background: linear-gradient(135deg, rgba(139,115,85,0.08), rgba(212,165,116,0.08));
+    }
+    .countdown-grid {
+      display: flex;
+      justify-content: center;
+      gap: 30px;
+      flex-wrap: wrap;
+    }
+    .countdown-item {
+      text-align: center;
+      min-width: 80px;
+    }
+    .countdown-number {
+      font-family: var(--heading);
+      font-size: 3rem;
+      font-weight: 700;
+      color: var(--primary);
+      line-height: 1;
+    }
+    .countdown-label {
+      font-size: 0.75rem;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: var(--text-light);
+      margin-top: 8px;
+    }
+
+    .section-title {
+      font-family: var(--script);
+      font-size: 2.8rem;
+      text-align: center;
+      color: var(--primary);
+      margin-bottom: 10px;
+      line-height: 1.3;
+    }
+    .section-subtitle {
+      text-align: center;
+      color: var(--text-light);
+      margin-bottom: 50px;
+      font-size: 1rem;
+    }
+    .divider {
+      width: 60px;
+      height: 2px;
+      background: var(--accent);
+      margin: 30px auto;
+    }
+
+    .event-card {
+      background: var(--white);
+      border-radius: 12px;
+      padding: 40px;
+      margin-bottom: 30px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.05);
+      text-align: center;
+      transition: transform 0.3s;
+    }
+    .event-card:hover { transform: translateY(-4px); }
+    .event-icon {
+      font-size: 2.5rem;
+      margin-bottom: 15px;
+    }
+    .event-name {
+      font-family: var(--heading);
+      font-size: 1.6rem;
+      color: var(--primary);
+      margin-bottom: 15px;
+    }
+    .event-detail { font-size: 1rem; color: var(--text-light); margin-bottom: 8px; }
+    .event-detail strong { color: var(--text); }
+    .btn {
+      display: inline-block;
+      padding: 12px 32px;
+      border-radius: 50px;
+      font-family: var(--body);
+      font-size: 0.85rem;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      text-decoration: none;
+      cursor: pointer;
+      transition: all 0.3s;
+      border: none;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: var(--white);
+    }
+    .btn-primary:hover { background: var(--dark); transform: translateY(-2px); }
+    .btn-outline {
+      background: transparent;
+      border: 1.5px solid var(--primary);
+      color: var(--primary);
+    }
+    .btn-outline:hover { background: var(--primary); color: var(--white); }
+    .btn-small {
+      padding: 8px 20px;
+      font-size: 0.75rem;
+      letter-spacing: 1px;
+    }
+
+    .rsvp-cta {
+      text-align: center;
+      padding: 80px 24px;
+      background: var(--white);
+    }
+    .rsvp-cta .btn { font-size: 1rem; padding: 16px 48px; }
+
+    .gallery-section { background: var(--white); }
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 15px;
+    }
+    .gallery-grid img {
+      width: 100%;
+      height: 250px;
+      object-fit: cover;
+      border-radius: 8px;
+      transition: transform 0.3s;
+    }
+    .gallery-grid img:hover { transform: scale(1.03); }
+
+    .party-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 25px;
+    }
+    .party-card {
+      background: var(--white);
+      padding: 35px 25px;
+      border-radius: 12px;
+      text-align: center;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.05);
+    }
+    .party-card-icon { font-size: 2.5rem; margin-bottom: 15px; }
+    .party-card h3 {
+      font-family: var(--heading);
+      color: var(--primary);
+      margin-bottom: 12px;
+    }
+    .party-card p { color: var(--text-light); font-size: 0.95rem; }
+
+    .gifts-section {
+      text-align: center;
+      background: linear-gradient(135deg, rgba(139,115,85,0.06), rgba(212,165,116,0.06));
+    }
+    .iban-box {
+      display: inline-block;
+      background: var(--white);
+      padding: 16px 32px;
+      border-radius: 8px;
+      font-family: monospace;
+      font-size: 1.1rem;
+      letter-spacing: 2px;
+      margin-top: 15px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+    }
+
+    .hashtag-section {
+      text-align: center;
+      padding: 80px 24px;
+    }
+    .hashtag-text {
+      font-family: var(--heading);
+      font-size: 2rem;
+      color: var(--primary);
+      letter-spacing: 2px;
+    }
+
+    .sharing-section {
+      text-align: center;
+    }
+    .share-buttons {
+      display: flex;
+      justify-content: center;
+      gap: 15px;
+      flex-wrap: wrap;
+      margin-top: 25px;
+    }
+    .share-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 24px;
+      border-radius: 50px;
+      border: 2px solid var(--primary);
+      background: var(--white);
+      color: var(--primary);
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      transition: all 0.3s;
+    }
+    .share-btn:hover { background: var(--primary); color: var(--white); }
+    .share-link-box {
+      display: flex;
+      max-width: 500px;
+      margin: 20px auto 0;
+      gap: 8px;
+    }
+    .share-link-box input {
+      flex: 1;
+      padding: 12px 16px;
+      border: 2px solid #e8e0d5;
+      border-radius: 10px;
+      font-size: 0.9rem;
+      font-family: var(--body);
+      background: #fdfaf6;
+      outline: none;
+    }
+    .share-link-box input:focus { border-color: var(--primary); }
+
+    .hotels-section {
+      background: var(--bg);
+    }
+    .hotels-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 20px;
+    }
+    .hotel-card {
+      background: var(--white);
+      border-radius: 12px;
+      padding: 25px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.05);
+    }
+    .hotel-card h4 {
+      font-family: var(--heading);
+      color: var(--primary);
+      margin-bottom: 12px;
+      font-size: 1.1rem;
+    }
+    .hotel-card p {
+      font-size: 0.9rem;
+      color: var(--text-light);
+      margin-bottom: 6px;
+    }
+    .hotel-card .hotel-notes {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid #f0ebe3;
+      font-style: italic;
+      font-size: 0.85rem;
+    }
+
+    .music-toggle {
+      position: fixed;
+      bottom: 30px;
+      right: 30px;
+      z-index: 1000;
+      width: 50px;
+      height: 50px;
+      border-radius: 50%;
+      background: var(--primary);
+      color: var(--white);
+      border: none;
+      font-size: 1.3rem;
+      cursor: pointer;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+      transition: transform 0.3s;
+    }
+    .music-toggle:hover { transform: scale(1.1); }
+    .music-toggle.playing { animation: pulse 1.5s infinite; }
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 4px 15px rgba(0,0,0,0.2); }
+      50% { box-shadow: 0 4px 30px var(--primary); }
+    }
+
+    footer {
+      text-align: center;
+      padding: 60px 24px;
+      background: var(--dark);
+      color: var(--white);
+    }
+    footer .footer-names {
+      font-family: var(--script);
+      font-size: 2.5rem;
+      margin-bottom: 15px;
+    }
+    footer .footer-heart { color: var(--accent); }
+
+    .nav-bar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      z-index: 999;
+      padding: 10px 16px;
+      padding-top: calc(10px + var(--safe-top));
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      transition: background 0.3s, box-shadow 0.3s;
+    }
+    .nav-bar.scrolled {
+      background: rgba(255,255,255,0.97);
+      box-shadow: 0 2px 20px rgba(0,0,0,0.08);
+      -webkit-backdrop-filter: blur(10px);
+      backdrop-filter: blur(10px);
+    }
+    .nav-logo {
+      font-family: var(--script);
+      font-size: 1.6rem;
+      color: #fff;
+      text-decoration: none;
+      transition: color 0.3s;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.3);
+      white-space: nowrap;
+    }
+    .nav-bar.scrolled .nav-logo { color: var(--primary); text-shadow: none; }
+    .nav-links { display: flex; gap: 6px; align-items: center; }
+    .nav-links a {
+      text-decoration: none;
+      color: rgba(255,255,255,0.9);
+      font-size: 0.68rem;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      transition: color 0.3s;
+      text-shadow: 0 1px 3px rgba(0,0,0,0.3);
+      padding: 6px 3px;
+    }
+    .nav-bar.scrolled .nav-links a { color: var(--text); text-shadow: none; }
+    .nav-links a:hover, .nav-links a:active { color: var(--primary); }
+    .nav-links .admin-link { opacity: 0.5; font-size: 0.58rem; }
+
+    .hamburger {
+      display: none;
+      background: none;
+      border: none;
+      cursor: pointer;
+      padding: 12px;
+      z-index: 1000;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .hamburger span {
+      display: block;
+      width: 24px;
+      height: 2px;
+      background: #fff;
+      margin: 5px 0;
+      transition: 0.3s;
+      border-radius: 2px;
+    }
+    .nav-bar.scrolled .hamburger span { background: var(--primary); }
+    .hamburger.open span:nth-child(1) { transform: rotate(45deg) translate(5px, 5px); }
+    .hamburger.open span:nth-child(2) { opacity: 0; }
+    .hamburger.open span:nth-child(3) { transform: rotate(-45deg) translate(5px, -5px); }
+
+    .mobile-menu {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(253,248,244,0.98);
+      z-index: 998;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding-top: var(--safe-top);
+      padding-bottom: var(--safe-bottom);
+      -webkit-backdrop-filter: blur(20px);
+      backdrop-filter: blur(20px);
+    }
+    .mobile-menu.open { display: flex; }
+    .mobile-menu a {
+      font-family: var(--heading);
+      font-size: 1.3rem;
+      color: var(--text);
+      text-decoration: none;
+      padding: 14px 30px;
+      letter-spacing: 2px;
+      transition: color 0.2s;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .mobile-menu a:active { color: var(--primary); }
+    .mobile-menu .admin-link { font-size: 0.9rem; opacity: 0.4; }
+
+    @media (min-width: 769px) {
+      .nav-bar { padding: 12px 30px; padding-top: calc(12px + var(--safe-top)); }
+      .nav-links { gap: 18px; }
+      .nav-links a { font-size: 0.78rem; letter-spacing: 2px; padding: 6px 8px; }
+      .nav-logo { font-size: 1.8rem; }
+      .mobile-menu { display: none !important; }
+      .section-padding { padding: 80px 0; }
+    }
+
+    @media (max-width: 768px) {
+      .nav-links { display: none; }
+      .hamburger { display: block; }
+      .section-padding { padding: 45px 0; }
+      .container { padding: 0 16px; }
+      .section-title { font-size: 2rem; }
+      .section-subtitle { font-size: 0.9rem; margin-bottom: 30px; }
+      .countdown-number { font-size: 2rem; }
+      .countdown-grid { gap: 12px; }
+      .hero-date { font-size: 0.8rem; letter-spacing: 2px; margin-bottom: 12px; }
+      .event-card { padding: 24px 16px; margin-bottom: 20px; }
+      .event-name { font-size: 1.3rem; }
+      .btn { padding: 12px 24px; font-size: 0.78rem; }
+      .quote-text { font-size: 1.2rem; }
+      .quote-section { padding: 60px 20px; }
+      .gallery-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+      .gallery-grid img { height: 180px; }
+      .party-grid { grid-template-columns: 1fr; gap: 15px; }
+      .party-card { padding: 25px 20px; }
+      .hotels-grid { grid-template-columns: 1fr; }
+      .iban-box { padding: 12px 20px; font-size: 0.85rem; letter-spacing: 1px; word-break: break-all; }
+      .hashtag-text { font-size: 1.5rem; }
+      .rsvp-cta { padding: 50px 20px; }
+      .rsvp-cta .btn { padding: 14px 32px; font-size: 0.9rem; }
+      footer .footer-names { font-size: 2rem; }
+      .music-toggle { bottom: 20px; right: 20px; }
+      <% if (config.backgroundImage) { %>
+      .hero::before {
+        background-size: cover;
+        <% if ((config.backgroundMobileSettings.scale || 1.2) !== 1) { %>
+        background-size: <%= (config.backgroundMobileSettings.scale || 1.2) * 100 %>%;
+        <% } %>
+        background-position: <%= config.backgroundMobileSettings.posX || 50 %>% <%= config.backgroundMobileSettings.posY || 40 %>%;
+        filter: blur(<%= config.backgroundMobileSettings.blur || 0 %>px)
+                brightness(<%= (config.backgroundMobileSettings.brightness || 100) / 100 * ((100 - (config.backgroundMobileSettings.overlayOpacity || 40)) / 100) %>)
+                contrast(<%= (config.backgroundMobileSettings.contrast || 100) / 100 %>)
+                saturate(<%= (config.backgroundMobileSettings.saturation || 100) / 100 %>)
+                <% if (config.backgroundMobileSettings.grayscale > 0) { %>grayscale(<%= config.backgroundMobileSettings.grayscale %>%)<% } %>
+                <% if (config.backgroundMobileSettings.sepia > 0) { %>sepia(<%= config.backgroundMobileSettings.sepia %>%)<% } %>;
+        -webkit-filter: blur(<%= config.backgroundMobileSettings.blur || 0 %>px)
+                brightness(<%= (config.backgroundMobileSettings.brightness || 100) / 100 * ((100 - (config.backgroundMobileSettings.overlayOpacity || 40)) / 100) %>)
+                contrast(<%= (config.backgroundMobileSettings.contrast || 100) / 100 %>)
+                saturate(<%= (config.backgroundMobileSettings.saturation || 100) / 100 %>)
+                <% if (config.backgroundMobileSettings.grayscale > 0) { %>grayscale(<%= config.backgroundMobileSettings.grayscale %>%)<% } %>
+                <% if (config.backgroundMobileSettings.sepia > 0) { %>sepia(<%= config.backgroundMobileSettings.sepia %>%)<% } %>;
+        transform: rotate(<%= config.backgroundMobileSettings.rotation || 0 %>deg)<% if (config.backgroundMobileSettings.rotation > 0) { %> scale(1.3)<% } %>;
+        -webkit-transform: rotate(<%= config.backgroundMobileSettings.rotation || 0 %>deg)<% if (config.backgroundMobileSettings.rotation > 0) { %> scale(1.3)<% } %>;
+      }
+      <% } %>
+    }
+
+    .empty-gallery {
+      text-align: center;
+      padding: 60px 20px;
+      color: var(--text-light);
+    }
+
+    /* Preview mode styles */
+    .preview-mode section {
+      transition: padding 0.3s;
+      outline: 1px dashed transparent;
+      cursor: default;
+    }
+    .preview-mode section:hover { outline-color: rgba(139,115,85,0.3); }
+    .preview-mode section.section-highlight { outline-color: #8B7355 !important; outline-width: 2px; }
+    .preview-mode .section-resize-handle {
+      position: absolute; left: 0; right: 0; height: 8px; z-index: 10;
+      cursor: row-resize; background: transparent;
+    }
+    .preview-mode .section-resize-handle:hover { background: rgba(139,115,85,0.15); }
+    .preview-mode .section-resize-handle.top { top: 0; }
+    .preview-mode .section-resize-handle.bottom { bottom: 0; }
+    .preview-mode .section-label {
+      position: absolute; top: -22px; left: 50%; transform: translateX(-50%);
+      background: #8B7355; color: #fff; padding: 2px 10px; border-radius: 10px;
+      font-size: 0.6rem; letter-spacing: 1px; white-space: nowrap;
+      pointer-events: none; opacity: 0; transition: opacity 0.2s;
+    }
+    .preview-mode section:hover .section-label { opacity: 1; }
+    .preview-mode .hero::before { pointer-events: none; }
+    .preview-mode .hero > * { pointer-events: auto; }
+  </style>
+</head>
+<body class="<%= query.preview ? 'preview-mode' : '' %>">
+  <div class="bg-decor"></div>
+
+  <nav class="nav-bar" id="navbar">
+    <a href="/" class="nav-logo"><%= config.names.name1 %> & <%= config.names.name2 %></a>
+    <button class="hamburger" id="hamburgerBtn" onclick="toggleMenu()" aria-label="Menú">
+      <span></span><span></span><span></span>
+    </button>
+    <div class="nav-links">
+      <a href="#ceremony">Ceremonia</a>
+      <a href="#celebration">Celebración</a>
+      <a href="#rsvp">Confirmar</a>
+      <a href="#hotels">Hoteles</a>
+      <a href="#sharing">Compartir</a>
+      <a href="/login" class="admin-link">Acceso</a>
+    </div>
+    <div class="mobile-menu" id="mobileMenu">
+      <a href="#ceremony" onclick="closeMenu()">Ceremonia</a>
+      <a href="#celebration" onclick="closeMenu()">Celebración</a>
+      <a href="#rsvp" onclick="closeMenu()">Confirmar</a>
+      <a href="#hotels" onclick="closeMenu()">Hoteles</a>
+      <a href="#sharing" onclick="closeMenu()">Compartir</a>
+      <a href="/login" class="admin-link">Acceso</a>
+    </div>
+  </nav>
+
+  <section class="hero" id="hero" data-section="hero">
+    <% if (config.backgroundImage && config.backgroundSettings.focusBlur && config.backgroundSettings.blur > 0) { %>
+    <div class="hero-focus" style="position:absolute;inset:0;z-index:1;pointer-events:none;background-image:url('<%- config.backgroundImage %>');background-size:<%= (config.backgroundSettings.scale || 1) * 100 %>%;background-position:<%= config.backgroundSettings.posX || 50 %>% <%= config.backgroundSettings.posY || 35 %>%;background-repeat:no-repeat;clip-path:circle(<%= config.backgroundSettings.focusSize || 40 %>% at <%= config.backgroundSettings.focusX || 50 %>% <%= config.backgroundSettings.focusY || 40 %>%);filter:brightness(<%= (config.backgroundSettings.brightness || 100) / 100 %>) contrast(<%= (config.backgroundSettings.contrast || 100) / 100 %>) saturate(<%= (config.backgroundSettings.saturation || 100) / 100 %>)<% if (config.backgroundSettings.grayscale > 0) { %> grayscale(<%= config.backgroundSettings.grayscale %>%)<% } %><% if (config.backgroundSettings.sepia > 0) { %> sepia(<%= config.backgroundSettings.sepia %>%)<% } %>;-webkit-filter:brightness(<%= (config.backgroundSettings.brightness || 100) / 100 %>) contrast(<%= (config.backgroundSettings.contrast || 100) / 100 %>) saturate(<%= (config.backgroundSettings.saturation || 100) / 100 %>)<% if (config.backgroundSettings.grayscale > 0) { %> grayscale(<%= config.backgroundSettings.grayscale %>%)<% } %><% if (config.backgroundSettings.sepia > 0) { %> sepia(<%= config.backgroundSettings.sepia %>%)<% } %>;"></div>
+    <% } %>
+    <p class="hero-date"><%= config.hero.date %></p>
+    <h1 class="hero-names"><%= config.names.name1 %> <span class="and">&</span> <%= config.names.name2 %></h1>
+    <p class="hero-subtitle"><%= config.hero.title %></p>
+    <div class="hero-scroll" onclick="document.getElementById('quote').scrollIntoView({behavior:'smooth'})">&#8595;</div>
+  </section>
+
+  <% if (config.quote.text) { %>
+  <section class="quote-section" id="quote" data-section="quote">
+    <p class="quote-text">&ldquo;<%= config.quote.text %>&rdquo;</p>
+    <% if (config.quote.author) { %>
+    <p class="quote-author">&mdash; <%= config.quote.author %></p>
+    <% } %>
+  </section>
+  <% } %>
+
+  <% if (config.hero.showCountdown) { %>
+  <section class="countdown-section" data-section="countdown">
+    <div class="countdown-grid" id="countdown">
+      <div class="countdown-item"><div class="countdown-number" id="days">00</div><div class="countdown-label">Días</div></div>
+      <div class="countdown-item"><div class="countdown-number" id="hours">00</div><div class="countdown-label">Horas</div></div>
+      <div class="countdown-item"><div class="countdown-number" id="minutes">00</div><div class="countdown-label">Minutos</div></div>
+      <div class="countdown-item"><div class="countdown-number" id="seconds">00</div><div class="countdown-label">Segundos</div></div>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (config.ceremony.show) { %>
+  <section class="section-padding" id="ceremony" data-section="ceremony"
+    <% if (config.ceremony.images && config.ceremony.images.length > 0) { %>
+    style="position:relative;overflow:hidden;"
+    <% } %>>
+    <% if (config.ceremony.images && config.ceremony.images.length > 0) { %>
+    <div style="position:absolute;inset:0;z-index:0;pointer-events:none;display:flex;flex-wrap:wrap;">
+      <% config.ceremony.images.forEach(img => { %>
+      <div style="flex:1;min-width:300px;min-height:100%;background-image:url('<%= img.url %>');      background-size:<%= (img.scale || 1) * 100 %>%;background-position:<%= img.posX || 50 %>% <%= img.posY || 50 %>%;filter:blur(<%= img.blur || 0 %>px) brightness(<%= (img.brightness || 100) / 100 * 0.15 %>) contrast(<%= (img.contrast || 100) / 100 %>) saturate(<%= (img.saturation || 100) / 100 %>)<% if (img.grayscale > 0) { %> grayscale(<%= img.grayscale %>%)<% } %><% if (img.sepia > 0) { %> sepia(<%= img.sepia %>%)<% } %>;transform:rotate(<%= img.rotation || 0 %>deg) scale(<%= img.rotation > 0 ? 1.3 : 1 %>);"></div>
+      <% }) %>
+    </div>
+    <% } %>
+    <div class="container" style="position:relative;z-index:1;">
+      <div class="event-card">
+        <div class="event-icon">💒</div>
+        <h3 class="event-name"><%= config.ceremony.title %></h3>
+        <p class="event-detail"><strong><%= config.ceremony.date %></strong> - <%= config.ceremony.time %></p>
+        <p class="event-detail"><%= config.ceremony.venue %></p>
+        <p class="event-detail"><%= config.ceremony.address %></p>
+        <% if (config.ceremony.mapsUrl) { %>
+        <a href="<%= config.ceremony.mapsUrl %>" target="_blank" class="btn btn-outline btn-small" style="margin-top:15px;">Cómo llegar</a>
+        <% } %>
+      </div>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (config.celebration.show) { %>
+  <section class="section-padding" id="celebration" data-section="celebration"
+    <% if (config.celebration.images && config.celebration.images.length > 0) { %>
+    style="padding-top:0;position:relative;overflow:hidden;"
+    <% } else { %>
+    style="padding-top:0;"
+    <% } %>>
+    <% if (config.celebration.images && config.celebration.images.length > 0) { %>
+    <div style="position:absolute;inset:0;z-index:0;pointer-events:none;display:flex;flex-wrap:wrap;">
+      <% config.celebration.images.forEach(img => { %>
+      <div style="flex:1;min-width:300px;min-height:100%;background-image:url('<%= img.url %>');      background-size:<%= (img.scale || 1) * 100 %>%;background-position:<%= img.posX || 50 %>% <%= img.posY || 50 %>%;filter:blur(<%= img.blur || 0 %>px) brightness(<%= (img.brightness || 100) / 100 * 0.15 %>) contrast(<%= (img.contrast || 100) / 100 %>) saturate(<%= (img.saturation || 100) / 100 %>)<% if (img.grayscale > 0) { %> grayscale(<%= img.grayscale %>%)<% } %><% if (img.sepia > 0) { %> sepia(<%= img.sepia %>%)<% } %>;transform:rotate(<%= img.rotation || 0 %>deg) scale(<%= img.rotation > 0 ? 1.3 : 1 %>);"></div>
+      <% }) %>
+    </div>
+    <% } %>
+    <div class="container" style="position:relative;z-index:1;">
+      <div class="event-card">
+        <div class="event-icon">🥂</div>
+        <h3 class="event-name"><%= config.celebration.title %></h3>
+        <p class="event-detail"><strong><%= config.celebration.date %></strong> - <%= config.celebration.time %></p>
+        <p class="event-detail"><%= config.celebration.venue %></p>
+        <p class="event-detail"><%= config.celebration.address %></p>
+        <% if (config.celebration.mapsUrl) { %>
+        <a href="<%= config.celebration.mapsUrl %>" target="_blank" class="btn btn-outline btn-small" style="margin-top:15px;">Cómo llegar</a>
+        <% } %>
+      </div>
+    </div>
+  </section>
+  <% } %>
+
+  <section class="rsvp-cta section-padding" id="rsvp" data-section="rsvp">
+    <div class="container">
+      <h2 class="section-title"><%= config.rsvp.title %></h2>
+      <p class="section-subtitle"><%= config.rsvp.description %></p>
+
+      <a href="/rsvp" class="btn btn-primary">Confirmar asistencia</a>
+    </div>
+  </section>
+
+  <% if (config.gallery.show) { %>
+  <section class="gallery-section section-padding" id="gallery" data-section="gallery">
+    <div class="container">
+      <h2 class="section-title"><%= config.gallery.title %></h2>
+      <p class="section-subtitle"><%= config.gallery.description %></p>
+      <% if (config.gallery.photos && config.gallery.photos.length > 0) { %>
+      <div class="gallery-grid">
+        <% config.gallery.photos.forEach(photo => { %>
+          <a href="<%= photo %>" target="_blank"><img src="<%= photo %>" alt="Foto"></a>
+        <% }) %>
+      </div>
+      <% } else { %>
+      <div class="empty-gallery">Sube tus fotos desde el panel de administración para que aparezcan aquí.</div>
+      <% } %>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (config.party.title) { %>
+  <section class="section-padding" id="party" data-section="party" style="background:var(--bg);">
+    <div class="container">
+      <h2 class="section-title"><%= config.party.title %></h2>
+      <p class="section-subtitle"><%= config.party.description %></p>
+      <div class="party-grid">
+        <% if (config.party.dresscode.show) { %>
+        <div class="party-card">
+          <div class="party-card-icon">👔</div>
+          <h3><%= config.party.dresscode.title %></h3>
+          <p><%= config.party.dresscode.description %></p>
+        </div>
+        <% } %>
+        <% if (config.party.music.show) { %>
+        <div class="party-card">
+          <div class="party-card-icon">🎵</div>
+          <h3><%= config.party.music.title %></h3>
+          <p><%= config.party.music.description %></p>
+        </div>
+        <% } %>
+        <% if (config.party.tips.show) { %>
+        <div class="party-card">
+          <div class="party-card-icon">💡</div>
+          <h3><%= config.party.tips.title %></h3>
+          <p><%= config.party.tips.description %></p>
+        </div>
+        <% } %>
+      </div>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (config.gifts.show) { %>
+  <section class="gifts-section section-padding" id="gifts" data-section="gifts">
+    <div class="container">
+      <h2 class="section-title"><%= config.gifts.title %></h2>
+      <p class="section-subtitle"><%= config.gifts.description %></p>
+      <% if (config.gifts.iban) { %>
+      <div class="iban-box"><%= config.gifts.iban %></div>
+      <% } %>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (config.sharing && config.sharing.show) { %>
+  <section class="sharing-section section-padding" id="sharing" data-section="sharing">
+    <div class="container">
+      <h2 class="section-title"><%= config.sharing.title %></h2>
+      <p class="section-subtitle"><%= config.sharing.description %></p>
+      <div class="share-buttons">
+        <a class="share-btn" id="shareWhatsApp" href="#" target="_blank">💬 WhatsApp</a>
+        <a class="share-btn" id="shareEmail" href="#" target="_blank">📧 Email</a>
+        <a class="share-btn" id="shareCopy" href="#" onclick="copyShareLink();return false;">📋 Copiar link</a>
+      </div>
+      <div class="share-link-box">
+        <input type="text" id="shareLinkInput" readonly style="text-align:center;">
+      </div>
+      <% if (config.sharing.customLink) { %>
+      <p style="margin-top:15px;color:var(--primary);font-size:0.9rem;">Tu link: <strong><%= config.sharing.customLink %></strong></p>
+      <% } %>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (config.hotels && config.hotels.show && config.hotels.items && config.hotels.items.length > 0) { %>
+  <section class="hotels-section section-padding" id="hotels" data-section="hotels">
+    <div class="container">
+      <h2 class="section-title"><%= config.hotels.title %></h2>
+      <p class="section-subtitle"><%= config.hotels.description %></p>
+      <div class="hotels-grid">
+        <% config.hotels.items.forEach(hotel => { %>
+        <div class="hotel-card">
+          <h4><%= hotel.name %></h4>
+          <% if (hotel.address) { %><p>📍 <%= hotel.address %></p><% } %>
+          <% if (hotel.phone) { %><p>📞 <%= hotel.phone %></p><% } %>
+          <% if (hotel.web) { %><p><a href="<%= hotel.web %>" target="_blank" style="color:var(--primary);">🌐 Ver web</a></p><% } %>
+          <% if (hotel.notes) { %><p class="hotel-notes"><%= hotel.notes %></p><% } %>
+        </div>
+        <% }) %>
+      </div>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (config.hashtag.show) { %>
+  <section class="hashtag-section" data-section="hashtag">
+    <p class="hashtag-text"><%= config.hashtag.text %></p>
+  </section>
+  <% } %>
+
+  <footer>
+    <div class="footer-names"><%= config.names.name1 %> <span class="footer-heart">&</span> <%= config.names.name2 %></div>
+    <p><%= config.footer.text %></p>
+  </footer>
+
+  <% if (config.musicUrl && config.footer.musicEnabled) { %>
+  <audio id="bgMusic" loop src="<%= config.musicUrl %>"></audio>
+  <button class="music-toggle" id="musicToggle" title="Música">🔇</button>
+  <% } %>
+
+  <script>
+    // Navbar scroll effect
+    window.addEventListener('scroll', () => {
+      document.getElementById('navbar').classList.toggle('scrolled', window.scrollY > 80);
+    });
+
+    // Hamburger menu
+    function toggleMenu() {
+      document.getElementById('hamburgerBtn').classList.toggle('open');
+      document.getElementById('mobileMenu').classList.toggle('open');
+      document.body.style.overflow = document.body.style.overflow === 'hidden' ? '' : 'hidden';
+    }
+    function closeMenu() {
+      document.getElementById('hamburgerBtn').classList.remove('open');
+      document.getElementById('mobileMenu').classList.remove('open');
+      document.body.style.overflow = '';
+    }
+
+    // Countdown
+    const weddingDate = new Date('<%= config.hero.weddingDate %>').getTime();
+    function updateCountdown() {
+      const now = new Date().getTime();
+      const distance = weddingDate - now;
+      if (distance < 0) {
+        document.getElementById('countdown').innerHTML = '<p style="font-size:1.5rem;color:var(--primary)">¡Es hoy!</p>';
+        return;
+      }
+      document.getElementById('days').textContent = String(Math.floor(distance / (1000 * 60 * 60 * 24))).padStart(2, '0');
+      document.getElementById('hours').textContent = String(Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60))).padStart(2, '0');
+      document.getElementById('minutes').textContent = String(Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60))).padStart(2, '0');
+      document.getElementById('seconds').textContent = String(Math.floor((distance % (1000 * 60)) / 1000)).padStart(2, '0');
+    }
+    if (document.getElementById('countdown')) {
+      updateCountdown();
+      setInterval(updateCountdown, 1000);
+    }
+
+    // Music toggle
+    const musicToggle = document.getElementById('musicToggle');
+    const bgMusic = document.getElementById('bgMusic');
+    if (musicToggle && bgMusic) {
+      let playing = false;
+      musicToggle.addEventListener('click', () => {
+        if (playing) {
+          bgMusic.pause();
+          musicToggle.textContent = '🔇';
+          musicToggle.classList.remove('playing');
+        } else {
+          bgMusic.play().catch(() => {});
+          musicToggle.textContent = '🎵';
+          musicToggle.classList.add('playing');
+        }
+        playing = !playing;
+      });
+    }
+
+    // Sharing links
+    (function() {
+      const pageUrl = window.location.href;
+      const input = document.getElementById('shareLinkInput');
+      if (input) {
+        <% if (config.sharing && config.sharing.customLink) { %>
+        input.value = '<%- config.sharing.customLink %>';
+        <% } else { %>
+        input.value = pageUrl;
+        <% } %>
+      }
+      const waBtn = document.getElementById('shareWhatsApp');
+      if (waBtn) waBtn.href = 'https://wa.me/?text=' + encodeURIComponent('<%= config.names.name1 %> & <%= config.names.name2 %> - ¡Nos casamos! ' + pageUrl);
+      const emBtn = document.getElementById('shareEmail');
+      if (emBtn) emBtn.href = 'mailto:?subject=<%= config.names.name1 %> & <%= config.names.name2 %> - Nuestra Boda&body=¡Estás invitado! ' + pageUrl;
+    })();
+
+    function copyShareLink() {
+      const input = document.getElementById('shareLinkInput');
+      navigator.clipboard.writeText(input.value).then(() => {
+        const btn = document.getElementById('shareCopy');
+        const orig = btn.textContent;
+        btn.textContent = '✓ ¡Copiado!';
+        setTimeout(() => btn.textContent = orig, 2000);
+      });
+    }
+
+    // Preview mode - comunicación con panel admin
+    <% if (query.preview) { %>
+    document.querySelectorAll('section[data-section]').forEach(sec => {
+      sec.addEventListener('click', () => {
+        window.parent.postMessage({ type: 'sectionClick', id: sec.dataset.section }, '*');
+      });
+    });
+
+    window.addEventListener('message', function(e) {
+      const d = e.data;
+      if (!d || !d.action) return;
+      const sec = document.querySelector('[data-section="' + d.id + '"]');
+      if (!sec) return;
+
+      if (d.action === 'scrollTo') {
+        sec.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        document.querySelectorAll('.section-highlight').forEach(s => s.classList.remove('section-highlight'));
+        sec.classList.add('section-highlight');
+      }
+      if (d.action === 'toggleSection') {
+        sec.style.display = d.show ? '' : 'none';
+      }
+      if (d.action === 'setPadding') {
+        sec.style.paddingTop = d.val + 'px';
+        sec.style.paddingBottom = d.val + 'px';
+      }
+      if (d.action === 'moveSection') {
+        const sections = Array.from(document.querySelectorAll('section[data-section]'));
+        const idx = sections.indexOf(sec);
+        const newIdx = idx + d.dir;
+        if (newIdx >= 0 && newIdx < sections.length) {
+          const parent = sec.parentNode;
+          if (d.dir < 0) {
+            parent.insertBefore(sec, sections[newIdx]);
+          } else {
+            parent.insertBefore(sec, sections[newIdx].nextSibling);
+          }
+        }
+      }
+      if (d.action === 'setSectionBg') {
+        sec.style.setProperty('background-color', d.color, 'important');
+        sec.style.setProperty('background', d.color, 'important');
+        const cards = sec.querySelectorAll('.event-card, .party-card, .hotel-card, .quote-section');
+        cards.forEach(c => {
+          c.style.setProperty('background', 'transparent', 'important');
+          c.style.setProperty('background-color', 'transparent', 'important');
+        });
+      }
+      if (d.action === 'renameSection') {
+        // Try to update the section title/heading
+        const h = sec.querySelector('.section-title, .event-name, h3, h2');
+        if (h) h.textContent = d.name || h.textContent;
+      }
+    });
+
+    // Notify admin on load
+    window.parent.postMessage({ type: 'previewReady' }, '*');
+    <% } %>
+  </script>
+</body>
+</html>

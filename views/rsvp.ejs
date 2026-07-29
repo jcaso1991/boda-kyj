@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="<%- config.colors.primary %>">
+  <meta property="og:title" content="<%= config.names.name1 %> & <%= config.names.name2 %> - Confirma tu asistencia">
+  <meta property="og:description" content="<%= config.rsvp.description %>">
+  <meta property="og:image" content="<%= config.backgroundImage ? config.backgroundImage : '' %>">
+  <meta property="og:type" content="website">
+  <title>Confirmar asistencia - <%= config.siteTitle %></title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Lato:wght@300;400;700&family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --primary: <%- config.colors.primary %>;
+      --secondary: <%- config.colors.secondary %>;
+      --accent: <%- config.colors.accent %>;
+      --bg: <%- config.colors.background %>;
+      --text: <%- config.colors.text %>;
+      --text-light: <%- config.colors.textLight %>;
+      --white: <%- config.colors.white %>;
+      --dark: <%- config.colors.dark %>;
+      --heading: <%- config.fonts.heading %>;
+      --body: <%- config.fonts.body %>;
+      --script: <%- config.fonts.script %>;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: var(--body);
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .header {
+      text-align: center;
+      padding: 40px 24px 20px;
+    }
+    .header-names {
+      font-family: var(--script);
+      font-size: 2.5rem;
+      color: var(--primary);
+    }
+    .header-subtitle {
+      font-size: 0.85rem;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      color: var(--text-light);
+    }
+
+    .container {
+      max-width: 600px;
+      margin: 0 auto;
+      padding: 0 24px 80px;
+    }
+    .card {
+      background: var(--white);
+      border-radius: 16px;
+      padding: 40px;
+      box-shadow: 0 8px 40px rgba(0,0,0,0.06);
+    }
+    h2 {
+      font-family: var(--heading);
+      color: var(--primary);
+      text-align: center;
+      margin-bottom: 10px;
+    }
+    .subtitle {
+      text-align: center;
+      color: var(--text-light);
+      margin-bottom: 30px;
+      font-size: 0.95rem;
+    }
+
+    .search-form {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 30px;
+    }
+    .search-form input {
+      flex: 1;
+      padding: 14px 20px;
+      border: 2px solid #eee;
+      border-radius: 50px;
+      font-size: 1rem;
+      font-family: var(--body);
+      outline: none;
+      transition: border-color 0.3s;
+    }
+    .search-form input:focus { border-color: var(--primary); }
+    .btn {
+      display: inline-block;
+      padding: 14px 32px;
+      border-radius: 50px;
+      font-family: var(--body);
+      font-size: 0.9rem;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: all 0.3s;
+      border: none;
+      text-decoration: none;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: var(--white);
+    }
+    .btn-primary:hover { background: var(--dark); }
+
+    .form-group {
+      margin-bottom: 20px;
+    }
+    .form-group label {
+      display: block;
+      margin-bottom: 6px;
+      font-weight: 600;
+      font-size: 0.9rem;
+      color: var(--text);
+    }
+    .form-group input,
+    .form-group textarea,
+    .form-group select {
+      width: 100%;
+      padding: 12px 16px;
+      border: 2px solid #eee;
+      border-radius: 10px;
+      font-size: 1rem;
+      font-family: var(--body);
+      outline: none;
+      transition: border-color 0.3s;
+      resize: vertical;
+    }
+    .form-group input:focus,
+    .form-group textarea:focus,
+    .form-group select:focus {
+      border-color: var(--primary);
+    }
+    .form-group textarea { min-height: 100px; }
+
+    .checkbox-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 0;
+    }
+    .checkbox-group input[type="checkbox"] {
+      width: 20px;
+      height: 20px;
+      accent-color: var(--primary);
+    }
+    .checkbox-group label { font-size: 0.95rem; cursor: pointer; }
+
+    .status-selector {
+      display: flex;
+      gap: 15px;
+      margin-bottom: 25px;
+    }
+    .status-option {
+      flex: 1;
+      text-align: center;
+      padding: 18px 12px;
+      border: 2px solid #eee;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: all 0.3s;
+    }
+    .status-option:hover { border-color: var(--secondary); }
+    .status-option input { display: none; }
+    .status-option.selected-yes {
+      border-color: #4CAF50;
+      background: rgba(76,175,80,0.05);
+    }
+    .status-option.selected-no {
+      border-color: #E57373;
+      background: rgba(229,115,115,0.05);
+    }
+    .status-emoji { font-size: 2rem; display: block; margin-bottom: 8px; }
+    .status-label { font-weight: 600; font-size: 0.9rem; }
+
+    .alert {
+      padding: 16px 24px;
+      border-radius: 10px;
+      margin-bottom: 20px;
+      text-align: center;
+    }
+    .alert-success {
+      background: rgba(76,175,80,0.1);
+      color: #2E7D32;
+      border: 1px solid rgba(76,175,80,0.2);
+    }
+    .alert-error {
+      background: rgba(229,115,115,0.1);
+      color: #C62828;
+      border: 1px solid rgba(229,115,115,0.2);
+    }
+    .alert-info {
+      background: rgba(33,150,243,0.08);
+      color: #1565C0;
+      border: 1px solid rgba(33,150,243,0.15);
+    }
+
+    .guest-info {
+      background: rgba(139,115,85,0.06);
+      padding: 15px 20px;
+      border-radius: 10px;
+      margin-bottom: 25px;
+      text-align: center;
+    }
+    .guest-info strong { color: var(--primary); }
+
+    .back-link {
+      display: block;
+      text-align: center;
+      margin-top: 20px;
+      color: var(--text-light);
+      text-decoration: none;
+      font-size: 0.9rem;
+    }
+    .back-link:hover { color: var(--primary); }
+
+    @media (max-width: 768px) {
+      .header-names { font-size: 2rem; }
+      .card { padding: 24px 16px; }
+      .status-selector { flex-direction: column; gap: 10px; }
+      .status-option { padding: 14px 10px; }
+      .btn { padding: 14px 24px; font-size: 0.85rem; width: 100%; }
+      .search-form { flex-direction: column; }
+      .search-form input { width: 100%; }
+      .form-group input, .form-group textarea, .form-group select { font-size: 1rem; padding: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="header-names"><%= config.names.name1 %> & <%= config.names.name2 %></div>
+    <p class="header-subtitle">Confirmación de asistencia</p>
+  </div>
+
+  <div class="container">
+    <div class="card">
+      <h2><%= config.rsvp.title %></h2>
+      <p class="subtitle"><%= config.rsvp.description %></p>
+
+      <% if (message) { %>
+        <div class="alert alert-success"><%= message %></div>
+      <% } %>
+      <% if (error) { %>
+        <div class="alert alert-error"><%= error %></div>
+      <% } %>
+
+      <% if (!guest) { %>
+        <form action="/rsvp/search" method="POST">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <p style="text-align:center;color:var(--text-light);margin-bottom:20px;">Busca tu invitación por nombre o email:</p>
+          <div class="search-form">
+            <input type="text" name="searchName" placeholder="Tu nombre..." required autofocus>
+            <button type="submit" class="btn btn-primary">Buscar</button>
+          </div>
+        </form>
+      <% } else { %>
+        <div class="guest-info">
+          <strong>¡Hola, <%= guest.name %></strong>!
+        </div>
+
+        <form action="/rsvp/confirm/<%= guest.id %>" method="POST">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <% if (invitees && invitees.length > 0) { %>
+          <p style="text-align:center;color:var(--text-light);margin-bottom:15px;font-weight:600;">Confirma cada uno de los invitados:</p>
+          <% invitees.forEach((inv, i) => { %>
+          <div style="background:#fdfaf6;border-radius:10px;padding:14px;margin-bottom:10px;border:1px solid #f0ebe3;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+              <strong style="font-size:1rem;"><%= inv.name %></strong>
+              <select name="invitee_<%= i %>" style="padding:6px 10px;border-radius:6px;border:1px solid #ddd;font-size:0.85rem;">
+                <option value="pending" <%= inv.status === 'pending' ? 'selected' : '' %>>Pendiente</option>
+                <option value="yes" <%= inv.status === 'yes' ? 'selected' : '' %>>✅ Sí asistirá</option>
+                <option value="no" <%= inv.status === 'no' ? 'selected' : '' %>>❌ No asistirá</option>
+              </select>
+            </div>
+          </div>
+          <% }) %>
+          <% } %>
+
+          <div id="formFields" style="margin-top:15px;">
+            <div class="form-group">
+              <label>Intolerancias alimentarias (general)</label>
+              <textarea name="intolerances" placeholder="Ej: sin gluten, sin lactosa..."><%= guest.intolerances %></textarea>
+            </div>
+
+            <div class="form-group">
+              <label>Alergias (general)</label>
+              <textarea name="allergies" placeholder="Ej: frutos secos, marisco..."><%= guest.allergies %></textarea>
+            </div>
+
+            <div class="form-group">
+              <label>Canción que no puede faltar</label>
+              <input type="text" name="songSuggestion" placeholder="Artista - Canción" value="<%= guest.songSuggestion %>">
+            </div>
+
+            <div class="form-group">
+              <label>Quiero cotización del paquete vuelo + hotel para</label>
+              <select name="travelQuote" style="width:100%;padding:12px;border-radius:10px;border:2px solid #eee;font-size:1rem;">
+                <option value="">No me interesa</option>
+                <option value="3" <%= guest.travelQuote === '3' ? 'selected' : '' %>>3 días</option>
+                <option value="4" <%= guest.travelQuote === '4' ? 'selected' : '' %>>4 días</option>
+                <option value="5" <%= guest.travelQuote === '5' ? 'selected' : '' %>>5 días</option>
+                <option value="6" <%= guest.travelQuote === '6' ? 'selected' : '' %>>6 días</option>
+                <option value="7" <%= guest.travelQuote === '7' ? 'selected' : '' %>>7 días</option>
+              </select>
+            </div>
+
+            <div class="checkbox-group">
+              <input type="checkbox" name="transportNeeded" id="transportNeeded" <%= guest.transportNeeded ? 'checked' : '' %>>
+              <label for="transportNeeded">Necesito transporte de vuelta</label>
+            </div>
+
+            <div class="form-group">
+              <label>Mensaje para los novios</label>
+              <textarea name="message" placeholder="Déjanos un mensaje bonito..."><%= guest.message %></textarea>
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary" style="width:100%;">Enviar confirmación</button>
+        </form>
+      <% } %>
+
+      <a href="/" class="back-link">← Volver a la invitación</a>
+    </div>
+  </div>
+
+  <script>
+  </script>
+</body>
+</html>

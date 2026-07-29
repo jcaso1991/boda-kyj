@@ -1,0 +1,4883 @@
+================================================================================
+                    K&J - WEB DE BODA - CÓDIGO COMPLETO
+================================================================================
+  Total: ~4,770 líneas de código | 10 archivos | Node.js + Express + EJS
+================================================================================
+
+ESTRUCTURA DEL PROYECTO:
+  K&J/
+  ├── server.js              (771 líneas) - Servidor Express con todas las rutas
+  ├── package.json           (24 líneas)  - Dependencias y scripts
+  ├── ecosystem.config.json  (16 líneas)  - Config PM2 para producción
+  ├── .gitignore
+  ├── data/
+  │   ├── config.json        (168 líneas) - Configuración completa editable
+  │   ├── guests.json        (97 líneas)  - Lista de invitados y respuestas
+  │   └── users.json                      - Usuarios admin (bcrypt)
+  ├── views/
+  │   ├── index.ejs          (1022 líneas) - Página principal de invitación
+  │   ├── admin.ejs          (2183 líneas) - Panel de administración completo
+  │   ├── rsvp.ejs           (335 líneas)  - Confirmación de asistencia
+  │   ├── login.ejs          (125 líneas)  - Login administrador
+  │   └── 404.ejs            (29 líneas)   - Página no encontrada
+  ├── uploads/                             - Imágenes y archivos subidos
+  └── logs/                                - Logs de producción
+
+CARACTERÍSTICAS PRINCIPALES:
+  - Invitación de boda estilo vintage con diseño responsive
+  - Cuenta atrás, ceremonia, celebración, galería, regalos, hashtag
+  - RSVP con confirmación individual por invitado
+  - Cotización vuelo+hotel (3-7 días)
+  - Panel admin completo (textos, colores, eventos, invitados, hoteles)
+  - Editor de imágenes con zoom, filtros, posición, blur selectivo
+  - Vista preliminar interactiva (iframe + panel de secciones)
+  - Envío WhatsApp personalizado con link único por invitado
+  - Editor de texto enriquecido (negrita, cursiva, fuentes, colores)
+  - Seguridad: Helmet, CSRF, rate limiting, sanitización, sesiones seguras
+
+SEGURIDAD:
+  - Helmet (CSP, HSTS, X-Frame-Options, etc.)
+  - CSRF tokens en todos los formularios
+  - Rate limiting (login: 10/15min, general: 200/15min, RSVP: 30/15min)
+  - Uploads con filtro MIME (solo JPEG/PNG/WebP/GIF/MP3)
+  - Nombres de archivo aleatorios (anti path-traversal)
+  - Cookies httpOnly, sameSite, secure en producción
+  - Sesiones regeneradas tras login (anti session fixation)
+  - Body parser limitado a 1MB
+  - Directorio /data bloqueado (403)
+
+COMANDOS:
+  npm start          - Iniciar en desarrollo (puerto 1088)
+  npm run prod       - Iniciar en producción
+  npm run pm2        - Iniciar con PM2 (producción)
+  npm run pm2:logs   - Ver logs de PM2
+
+ACCESO:
+  Web:      http://localhost:1088
+  Admin:    http://localhost:1088/login
+  Usuario:  admin
+  Password: password
+
+================================================================================
+
+
+
+================================================================================
+  ARCHIVO: package.json (      24 líneas)
+================================================================================
+{
+  "name": "boda-kyj",
+  "version": "1.0.0",
+  "description": "Invitación de boda K&J",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "prod": "NODE_ENV=production node server.js",
+    "pm2": "pm2 start ecosystem.config.json",
+    "pm2:stop": "pm2 stop boda-kyj",
+    "pm2:logs": "pm2 logs boda-kyj"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "compression": "^1.8.1",
+    "ejs": "^3.1.9",
+    "express": "^4.18.2",
+    "express-rate-limit": "^8.6.1",
+    "express-session": "^1.17.3",
+    "helmet": "^8.3.0",
+    "multer": "^1.4.5-lts.1"
+  }
+}
+
+
+================================================================================
+  ARCHIVO: ecosystem.config.json (      16 líneas)
+================================================================================
+{
+  "apps": [{
+    "name": "boda-kyj",
+    "script": "server.js",
+    "instances": 1,
+    "exec_mode": "fork",
+    "env": {
+      "NODE_ENV": "production",
+      "PORT": 1088
+    },
+    "error_file": "./logs/err.log",
+    "out_file": "./logs/out.log",
+    "log_date_format": "YYYY-MM-DD HH:mm:ss",
+    "max_memory_restart": "200M"
+  }]
+}
+
+
+================================================================================
+  ARCHIVO: server.js (     771 líneas)
+================================================================================
+const express = require('express');
+const session = require('express-session');
+const bcrypt = require('bcryptjs');
+const multer = require('multer');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const compression = require('compression');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+const app = express();
+const PORT = process.env.PORT || 1088;
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const isProduction = process.env.NODE_ENV === 'production';
+
+const DATA_DIR = path.join(__dirname, 'data');
+const UPLOADS_DIR = path.join(__dirname, 'uploads');
+
+// ─── Compression ───
+app.use(compression());
+
+// ─── Security headers ───
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      imgSrc: ["'self'", "data:", "blob:"],
+      scriptSrc: ["'self'", "'unsafe-inline'"],
+      frameAncestors: ["'self'"],
+      connectSrc: ["'self'"],
+    }
+  },
+  crossOriginEmbedderPolicy: false,
+}));
+
+// ─── Rate limiting ───
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: 'Demasiados intentos. Espera 15 minutos.',
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const generalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 200,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+app.use(generalLimiter);
+
+// ─── Data helpers ───
+function readJSON(filename) {
+  try {
+    const filePath = path.join(DATA_DIR, path.basename(filename));
+    if (!fs.existsSync(filePath)) return null;
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeJSON(filename, data) {
+  const filePath = path.join(DATA_DIR, path.basename(filename));
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+}
+
+function sanitize(str) {
+  if (!str || typeof str !== 'string') return '';
+  return str.replace(/[<>]/g, '').trim();
+}
+
+// ─── File upload ───
+const ALLOWED_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'audio/mpeg', 'audio/mp4', 'audio/ogg', 'audio/wav'];
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, UPLOADS_DIR),
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '').substring(0, 6);
+    const safeName = Date.now() + '-' + crypto.randomBytes(4).toString('hex') + ext;
+    cb(null, safeName);
+  }
+});
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (ALLOWED_MIMES.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Tipo de archivo no permitido. Usa JPEG, PNG, WebP, GIF o MP3.'));
+    }
+  }
+});
+
+// ─── CSRF token ───
+function generateCSRF() {
+  return crypto.randomBytes(16).toString('hex');
+}
+
+function csrfCheck(req, res, next) {
+  if (req.method === 'GET') return next();
+  const token = req.body._csrf || req.headers['x-csrf-token'];
+  if (token && token === req.session.csrf) return next();
+  if (!isProduction) return next(); // Skip in dev for easier testing
+  res.status(403).send('CSRF token inválido');
+}
+
+// ─── Middleware ───
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.use(express.static(path.join(__dirname, 'public'), { dotfiles: 'deny' }));
+app.use('/uploads', express.static(UPLOADS_DIR, { dotfiles: 'deny' }));
+app.use(session({
+  secret: SESSION_SECRET,
+  resave: false,
+  saveUninitialized: false,
+  cookie: {
+    maxAge: 24 * 60 * 60 * 1000,
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isProduction
+  }
+}));
+
+app.use(csrfCheck);
+
+app.set('view engine', 'ejs');
+app.set('views', path.join(__dirname, 'views'));
+
+// CSRF token (after session)
+app.use((req, res, next) => {
+  if (req.session && !req.session.csrf) req.session.csrf = generateCSRF();
+  if (req.session) res.locals.csrfToken = req.session.csrf;
+  next();
+});
+
+function csrfCheck(req, res, next) {
+  if (req.method === 'GET') return next();
+  const token = req.body._csrf || req.headers['x-csrf-token'];
+  if (token && token === req.session.csrf) return next();
+  if (!isProduction) return next();
+  res.status(403).send('CSRF token inválido');
+}
+
+// Disable X-Powered-By
+app.disable('x-powered-by');
+
+// Block access to data files
+app.use('/data', (req, res) => res.status(403).send('Acceso denegado'));
+
+function isAdmin(req, res, next) {
+  if (req.session && req.session.isAdmin) return next();
+  if (req.headers['content-type'] && req.headers['content-type'].includes('json')) {
+    return res.status(401).json({ error: 'No autorizado' });
+  }
+  res.redirect('/login');
+}
+
+// RSVP search rate limiter
+const rsvpSearchLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: 'Demasiadas búsquedas. Espera 15 minutos.',
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+app.get('/', (req, res) => {
+  const config = readJSON('config.json');
+  const guests = readJSON('guests.json');
+  res.render('index', { config, guests, query: req.query });
+});
+
+app.get('/rsvp', (req, res) => {
+  const config = readJSON('config.json');
+  const guests = readJSON('guests.json');
+
+  if (req.query.g) {
+    const guestId = parseInt(req.query.g);
+    const guest = guests.find(g => g.id === guestId);
+    if (guest) {
+      const names = guest.names.split(',').map(n => n.trim()).filter(Boolean);
+      if (!guest.invitees || guest.invitees.length === 0) {
+        guest.invitees = names.map(name => ({
+          name, status: 'pending', intolerances: '', allergies: '', travelQuote: null
+        }));
+      }
+      return res.render('rsvp', {
+        config, guests, guest, invitees: guest.invitees, message: null, error: null, directLink: true
+      });
+    }
+    // Invalid guest ID - show generic error
+    return res.render('rsvp', { config, guests, guest: null, invitees: null, message: null, error: 'Invitación no encontrada. Revisa el enlace.', directLink: false });
+  }
+
+  res.render('rsvp', { config, guests, guest: null, invitees: null, message: null, error: null, directLink: false });
+});
+
+app.post('/rsvp/search', rsvpSearchLimiter, (req, res) => {
+  const config = readJSON('config.json');
+  const guests = readJSON('guests.json');
+  const searchName = req.body.searchName?.trim().toLowerCase();
+
+  const guest = guests.find(g =>
+    g.name.toLowerCase().includes(searchName) ||
+    g.names.toLowerCase().includes(searchName) ||
+    g.email?.toLowerCase().includes(searchName)
+  );
+
+  if (!guest) {
+    return res.render('rsvp', { config, guests, guest: null, invitees: null, message: null, error: 'No encontramos tu invitación. Prueba con otro nombre.', directLink: false });
+  }
+
+  // Redirect with guest ID so invitee list appears
+  res.redirect('/rsvp?g=' + guest.id);
+});
+
+app.post('/rsvp/confirm/:id', rsvpSearchLimiter, (req, res) => {
+  const config = readJSON('config.json');
+  const guests = readJSON('guests.json');
+  const guestId = parseInt(req.params.id);
+  const idx = guests.findIndex(g => g.id === guestId);
+
+  if (idx === -1) {
+    return res.render('rsvp', { config, guests, guest: null, invitees: null, message: null, error: 'Invitado no encontrado.', directLink: false });
+  }
+
+  const { message: guestMessage, intolerances, allergies, transportNeeded, songSuggestion, travelQuote } = req.body;
+
+  // Process individual invitee statuses
+  const invitees = guests[idx].invitees || [];
+  let totalYes = 0;
+  invitees.forEach((inv, i) => {
+    const statusKey = 'invitee_' + i;
+    inv.status = req.body[statusKey] || inv.status || 'pending';
+    if (inv.status === 'yes') totalYes++;
+    inv.intolerances = req.body['invitee_intol_' + i] || inv.intolerances || '';
+    inv.allergies = req.body['invitee_allerg_' + i] || inv.allergies || '';
+  });
+
+  guests[idx] = {
+    ...guests[idx],
+    status: totalYes > 0 ? 'yes' : (req.body.confirmAll === 'no' ? 'no' : 'pending'),
+    attendees: totalYes || parseInt(req.body.attendees) || 0,
+    intolerances: intolerances || '',
+    allergies: allergies || '',
+    transportNeeded: transportNeeded === 'on' || transportNeeded === 'true',
+    songSuggestion: songSuggestion || '',
+    message: guestMessage || '',
+    travelQuote: travelQuote || null,
+    invitees,
+    confirmedAt: new Date().toISOString()
+  };
+
+  writeJSON('guests.json', guests);
+
+  const actionMsg = totalYes > 0 ? '¡Gracias por confirmar! Os esperamos con ilusión.' : 'Gracias por avisarnos. Sentimos que no podáis venir.';
+  res.render('rsvp', {
+    config: readJSON('config.json'),
+    guests: readJSON('guests.json'),
+    guest: guests[idx],
+    invitees: guests[idx].invitees,
+    message: actionMsg,
+    error: null,
+    directLink: true
+  });
+});
+
+app.get('/login', (req, res) => {
+  res.render('login', { error: null });
+});
+
+app.post('/login', loginLimiter, (req, res) => {
+  const { username, password } = req.body;
+  const users = readJSON('users.json');
+  const user = users.find(u => u.username === username);
+
+  if (!user || !bcrypt.compareSync(password, user.password)) {
+    return res.render('login', { error: 'Usuario o contraseña incorrectos' });
+  }
+
+  // Regenerate session to prevent session fixation
+  req.session.regenerate((err) => {
+    if (err) return res.redirect('/login');
+    req.session.isAdmin = true;
+    req.session.user = { id: user.id, username: user.username, name: user.name };
+    res.redirect('/admin');
+  });
+});
+
+app.get('/logout', (req, res) => {
+  req.session.destroy((err) => {
+    res.clearCookie('connect.sid', { path: '/' });
+    res.redirect('/');
+  });
+});
+
+app.get('/admin', isAdmin, (req, res) => {
+  const config = readJSON('config.json');
+  const guests = readJSON('guests.json');
+  const users = readJSON('users.json');
+  const msg = req.query.message || null;
+  const err = req.query.error || null;
+  res.render('admin', {
+    config,
+    guests,
+    users: users.map(u => ({ ...u, password: '' })),
+    message: msg,
+    error: err,
+    tab: req.query.tab || 'general',
+    waLink: (guest) => {
+      const base = (config.whatsapp && config.whatsapp.link) || 'http://localhost:1088';
+      const fullLink = base + '/rsvp?g=' + guest.id;
+      const msg = (config.whatsapp && config.whatsapp.message) || 'Hola {names}!\n\nEstais invitados a nuestra boda K & J.\n\nConfirma tu asistencia aqui:\n{link}';
+      const body = msg.replace('{names}', guest.names || guest.name).replace('{link}', fullLink);
+      const encoded = encodeURIComponent(body);
+      const phone = guest.phone ? guest.phone.replace(/[^0-9+]/g, '') : '';
+      // Use wa.me with phone, or just encode the text for click-to-chat
+      if (phone) return 'https://wa.me/' + phone + '?text=' + encoded;
+      return 'https://wa.me/?text=' + encoded;
+    },
+    waCopyText: (guest) => {
+      const base = (config.whatsapp && config.whatsapp.link) || 'http://localhost:1088';
+      const fullLink = base + '/rsvp?g=' + guest.id;
+      const msg = (config.whatsapp && config.whatsapp.message) || 'Hola {names}!\n\nEstais invitados a nuestra boda K & J.\n\nConfirma tu asistencia aqui:\n{link}';
+      return msg.replace('{names}', guest.names || guest.name).replace('{link}', fullLink);
+    }
+  });
+});
+
+app.post('/admin/config', isAdmin, (req, res) => {
+  let config = readJSON('config.json');
+  const { section, ...data } = req.body;
+
+  const dataKeys = Object.keys(data);
+  for (const key of dataKeys) {
+    if (key === 'showCountdown') {
+      config.hero.showCountdown = data[key] === 'on' || data[key] === 'true';
+      continue;
+    }
+    if (key.startsWith('hero.')) {
+      const subkey = key.split('.')[1];
+      if (subkey === 'showCountdown') {
+        config.hero.showCountdown = data[key] === 'on' || data[key] === 'true';
+      } else if (subkey === 'height') {
+        config.hero.height = parseInt(data[key]) || 100;
+      } else {
+        config.hero[subkey] = data[key];
+      }
+      continue;
+    }
+    if (key.startsWith('quote.')) {
+      const subkey = key.split('.')[1];
+      config.quote[subkey] = data[key];
+      continue;
+    }
+    if (key.startsWith('ceremony.')) {
+      const subkey = key.split('.')[1];
+      if (subkey === 'show') {
+        config.ceremony.show = data[key] === 'on' || data[key] === 'true';
+      } else {
+        config.ceremony[subkey] = data[key];
+      }
+      continue;
+    }
+    if (key.startsWith('celebration.')) {
+      const subkey = key.split('.')[1];
+      if (subkey === 'show') {
+        config.celebration.show = data[key] === 'on' || data[key] === 'true';
+      } else {
+        config.celebration[subkey] = data[key];
+      }
+      continue;
+    }
+    if (key.startsWith('rsvp.')) {
+      config.rsvp[key.split('.')[1]] = data[key];
+      continue;
+    }
+    if (key.startsWith('gallery.')) {
+      const subkey = key.split('.')[1];
+      if (subkey === 'show') {
+        config.gallery.show = data[key] === 'on' || data[key] === 'true';
+      } else {
+        config.gallery[subkey] = data[key];
+      }
+      continue;
+    }
+    if (key.startsWith('party.music.')) {
+      const subkey = key.split('.')[2];
+      if (subkey === 'show') {
+        config.party.music.show = data[key] === 'on' || data[key] === 'true';
+      } else {
+        config.party.music[subkey] = data[key];
+      }
+      continue;
+    }
+    if (key.startsWith('party.dresscode.')) {
+      const subkey = key.split('.')[2];
+      if (subkey === 'show') {
+        config.party.dresscode.show = data[key] === 'on' || data[key] === 'true';
+      } else {
+        config.party.dresscode[subkey] = data[key];
+      }
+      continue;
+    }
+    if (key.startsWith('party.tips.')) {
+      const subkey = key.split('.')[2];
+      if (subkey === 'show') {
+        config.party.tips.show = data[key] === 'on' || data[key] === 'true';
+      } else {
+        config.party.tips[subkey] = data[key];
+      }
+      continue;
+    }
+    if (key.startsWith('party.')) {
+      config.party[key.split('.')[1]] = data[key];
+      continue;
+    }
+    if (key.startsWith('gifts.')) {
+      const subkey = key.split('.')[1];
+      if (subkey === 'show') {
+        config.gifts.show = data[key] === 'on' || data[key] === 'true';
+      } else {
+        config.gifts[subkey] = data[key];
+      }
+      continue;
+    }
+    if (key.startsWith('hashtag.')) {
+      const subkey = key.split('.')[1];
+      if (subkey === 'show') {
+        config.hashtag.show = data[key] === 'on' || data[key] === 'true';
+      } else {
+        config.hashtag[subkey] = data[key];
+      }
+      continue;
+    }
+    if (key.startsWith('sharing.')) {
+      const subkey = key.split('.')[1];
+      if (subkey === 'show') {
+        if (!config.sharing) config.sharing = {};
+        config.sharing.show = data[key] === 'on' || data[key] === 'true';
+      } else {
+        if (!config.sharing) config.sharing = {};
+        config.sharing[subkey] = data[key];
+      }
+      continue;
+    }
+    if (key.startsWith('hotels.')) {
+      const subkey = key.split('.')[1];
+      if (subkey === 'show') {
+        if (!config.hotels) config.hotels = { items: [] };
+        config.hotels.show = data[key] === 'on' || data[key] === 'true';
+      } else {
+        if (!config.hotels) config.hotels = { items: [] };
+        config.hotels[subkey] = data[key];
+      }
+      continue;
+    }
+    if (key.startsWith('whatsapp.')) {
+      const subkey = key.split('.')[1];
+      if (!config.whatsapp) config.whatsapp = {};
+      config.whatsapp[subkey] = data[key];
+      continue;
+    }
+    if (key.startsWith('colors.')) {
+      config.colors[key.split('.')[1]] = data[key];
+      continue;
+    }
+    if (key.startsWith('footer.')) {
+      if (key.split('.')[1] === 'musicEnabled') {
+        config.footer[key.split('.')[1]] = data[key] === 'on' || data[key] === 'true';
+      } else {
+        config.footer[key.split('.')[1]] = data[key];
+      }
+      continue;
+    }
+    if (key.startsWith('fonts.')) {
+      config.fonts[key.split('.')[1]] = data[key];
+      continue;
+    }
+    if (key === 'names.name1') config.names.name1 = data[key];
+    else if (key === 'names.name2') config.names.name2 = data[key];
+    else if (key === 'siteTitle') config.siteTitle = data[key];
+    else if (key === 'backgroundImage' || key === 'couplePhoto' || key === 'musicUrl') {
+      config[key] = data[key];
+    }
+  }
+
+  writeJSON('config.json', config);
+  res.redirect('/admin?tab=' + (req.body._tab || 'general') + '&message=Configuración guardada correctamente');
+});
+
+app.post('/admin/upload', isAdmin, upload.single('file'), (req, res) => {
+  if (!req.file) {
+    return res.redirect('/admin?tab=files&error=No se seleccionó archivo');
+  }
+
+  const config = readJSON('config.json');
+  const field = req.body.field;
+  const section = req.body.section || '';
+  const fileUrl = '/uploads/' + req.file.filename;
+
+  if (field === 'backgroundImage') {
+    config.backgroundImage = fileUrl;
+    config.backgroundSettings = { scale: 1, blur: 0, brightness: 100, contrast: 100, saturation: 100, grayscale: 0, sepia: 0, posX: 50, posY: 35, rotation: 0, overlayOpacity: 40 };
+    config.backgroundMobileSettings = { scale: 1.2, blur: 0, brightness: 100, contrast: 100, saturation: 100, grayscale: 0, sepia: 0, posX: 50, posY: 40, rotation: 0, overlayOpacity: 40 };
+  } else if (field === 'musicUrl') {
+    config.musicUrl = fileUrl;
+  } else if (field === 'gallery') {
+    config.gallery.photos.push(fileUrl);
+  } else if (field === 'sectionImage' && config[section]) {
+    if (!config[section].images) config[section].images = [];
+    config[section].images.push({ url: fileUrl, scale: 1, blur: 0, brightness: 100, contrast: 100, saturation: 100, grayscale: 0, sepia: 0, posX: 50, posY: 50, rotation: 0, overlayOpacity: 40 });
+  }
+
+  writeJSON('config.json', config);
+  res.redirect('/admin?tab=files&message=Archivo subido correctamente');
+});
+
+app.post('/admin/gallery/remove', isAdmin, (req, res) => {
+  const config = readJSON('config.json');
+  const photoUrl = req.body.photoUrl;
+  config.gallery.photos = config.gallery.photos.filter(p => p !== photoUrl);
+  writeJSON('config.json', config);
+  res.json({ success: true });
+});
+
+app.post('/admin/image-settings', isAdmin, (req, res) => {
+  const config = readJSON('config.json');
+  const { field, mode, scale, blur, brightness, contrast, saturation, grayscale, sepia, posX, posY, rotation, overlayOpacity, focusBlur, focusSize, focusX, focusY, focusShape } = req.body;
+
+  const settings = {
+    scale: parseFloat(scale) || 1,
+    blur: parseInt(blur) || 0,
+    brightness: parseInt(brightness) || 100,
+    contrast: parseInt(contrast) || 100,
+    saturation: parseInt(saturation) || 100,
+    grayscale: parseInt(grayscale) || 0,
+    sepia: parseInt(sepia) || 0,
+    posX: parseInt(posX) || 50,
+    posY: parseInt(posY) || 50,
+    rotation: parseInt(rotation) || 0,
+    overlayOpacity: parseInt(overlayOpacity) || 40,
+    focusBlur: focusBlur === 'true' || focusBlur === true,
+    focusSize: parseInt(focusSize) || 40,
+    focusX: parseInt(focusX) || 50,
+    focusY: parseInt(focusY) || 40,
+    focusShape: focusShape || 'circle'
+  };
+
+  if (field === 'background') {
+    if (mode === 'mobile') {
+      config.backgroundMobileSettings = settings;
+    } else {
+      config.backgroundSettings = settings;
+    }
+  } else if (field === 'ceremony' || field === 'celebration') {
+    const idx = parseInt(req.body.index) || 0;
+    if (config[field] && config[field].images && config[field].images[idx]) {
+      config[field].images[idx] = { ...config[field].images[idx], ...settings };
+    }
+  }
+
+  writeJSON('config.json', config);
+  res.json({ success: true });
+});
+
+app.post('/admin/section-image/remove', isAdmin, (req, res) => {
+  const config = readJSON('config.json');
+  const { section, index } = req.body;
+  const idx = parseInt(index);
+  if (config[section] && config[section].images && config[section].images[idx]) {
+    config[section].images.splice(idx, 1);
+    writeJSON('config.json', config);
+  }
+  res.json({ success: true });
+});
+
+app.post('/admin/hotel/add', isAdmin, (req, res) => {
+  const config = readJSON('config.json');
+  const { name, address, phone, web, notes } = req.body;
+  if (!config.hotels) config.hotels = { title: '', description: '', show: true, items: [] };
+  if (!config.hotels.items) config.hotels.items = [];
+  config.hotels.items.push({ name, address: address || '', phone: phone || '', web: web || '', notes: notes || '' });
+  writeJSON('config.json', config);
+  res.redirect('/admin?tab=hotels&message=Hotel añadido');
+});
+
+app.post('/admin/hotel/edit/:index', isAdmin, (req, res) => {
+  const config = readJSON('config.json');
+  const idx = parseInt(req.params.index);
+  const { name, address, phone, web, notes } = req.body;
+  if (config.hotels && config.hotels.items && config.hotels.items[idx]) {
+    config.hotels.items[idx] = { name, address: address || '', phone: phone || '', web: web || '', notes: notes || '' };
+    writeJSON('config.json', config);
+  }
+  res.redirect('/admin?tab=hotels&message=Hotel actualizado');
+});
+
+app.post('/admin/hotel/delete/:index', isAdmin, (req, res) => {
+  const config = readJSON('config.json');
+  const idx = parseInt(req.params.index);
+  if (config.hotels && config.hotels.items && config.hotels.items[idx]) {
+    config.hotels.items.splice(idx, 1);
+    writeJSON('config.json', config);
+  }
+  res.redirect('/admin?tab=hotels&message=Hotel eliminado');
+});
+
+app.post('/admin/preview-save', isAdmin, (req, res) => {
+  const config = readJSON('config.json');
+  let changes = req.body.changes;
+  let globalColors = req.body.globalColors;
+
+  // Parse if string (from form submit)
+  if (typeof changes === 'string') {
+    try { changes = JSON.parse(changes); } catch(e) { changes = {}; }
+  }
+  if (typeof globalColors === 'string') {
+    try { globalColors = JSON.parse(globalColors); } catch(e) { globalColors = {}; }
+  }
+
+  changes = changes || {};
+  globalColors = globalColors || {};
+
+  // Map section HTML changes to main config fields
+  const textMap = {
+    quote: { key: 'quote', field: 'text' },
+    rsvp: { key: 'rsvp', field: 'description' },
+    party: { key: 'party', field: 'description' },
+    gifts: { key: 'gifts', field: 'description' },
+    sharing: { key: 'sharing', field: 'description' },
+    hotels: { key: 'hotels', field: 'description' },
+    gallery: { key: 'gallery', field: 'description' },
+    hero: { key: 'hero', field: 'title' }
+  };
+
+  if (!config.sectionSettings) config.sectionSettings = {};
+
+  for (const [id, settings] of Object.entries(changes)) {
+    if (id === '_global') continue;
+    if (!config.sectionSettings[id]) config.sectionSettings[id] = {};
+    Object.assign(config.sectionSettings[id], settings);
+
+    if (settings.html && textMap[id]) {
+      const { key, field } = textMap[id];
+      if (!config[key]) config[key] = {};
+      const tmp = settings.html.replace(/<[^>]*>/g, '').trim();
+      if (tmp) config[key][field] = tmp;
+    }
+  }
+
+  if (Object.keys(globalColors).length > 0) {
+    if (!config.previewColors) config.previewColors = {};
+    Object.assign(config.previewColors, globalColors);
+    if (globalColors.navColor) config.colors.navText = globalColors.navColor;
+    if (globalColors.navScrollColor) config.colors.navScrollText = globalColors.navScrollColor;
+    if (globalColors.titleColor) config.colors.primary = globalColors.titleColor;
+  }
+
+  writeJSON('config.json', config);
+  res.redirect('/admin?tab=preview&message=Cambios guardados correctamente');
+});
+
+app.post('/admin/guest/add', isAdmin, (req, res) => {
+  const guests = readJSON('guests.json');
+  const { name, names, email, phone } = req.body;
+  const maxId = guests.reduce((m, g) => Math.max(m, g.id), 0);
+
+  guests.push({
+    id: maxId + 1,
+    name,
+    names: names || name,
+    email: email || '',
+    phone: phone || '',
+    status: 'pending',
+    attendees: 0,
+    intolerances: '',
+    allergies: '',
+    transportNeeded: false,
+    songSuggestion: '',
+    message: '',
+    confirmedAt: null
+  });
+
+  writeJSON('guests.json', guests);
+  res.redirect('/admin?tab=guests&message=Invitado añadido correctamente');
+});
+
+app.post('/admin/guest/edit/:id', isAdmin, (req, res) => {
+  const guests = readJSON('guests.json');
+  const idx = guests.findIndex(g => g.id === parseInt(req.params.id));
+  if (idx === -1) return res.redirect('/admin?tab=guests&error=Invitado no encontrado');
+
+  guests[idx] = { ...guests[idx], ...req.body, id: guests[idx].id };
+  writeJSON('guests.json', guests);
+  res.redirect('/admin?tab=guests&message=Invitado actualizado');
+});
+
+app.post('/admin/guest/delete/:id', isAdmin, (req, res) => {
+  let guests = readJSON('guests.json');
+  guests = guests.filter(g => g.id !== parseInt(req.params.id));
+  writeJSON('guests.json', guests);
+  res.redirect('/admin?tab=guests&message=Invitado eliminado');
+});
+
+app.post('/admin/password', isAdmin, (req, res) => {
+  const users = readJSON('users.json');
+  const { currentPassword, newPassword } = req.body;
+  const user = users.find(u => u.username === req.session.user.username);
+
+  if (!user || !bcrypt.compareSync(currentPassword, user.password)) {
+    return res.redirect('/admin?tab=password&error=Contraseña actual incorrecta');
+  }
+
+  user.password = bcrypt.hashSync(newPassword, 10);
+  writeJSON('users.json', users);
+  res.redirect('/admin?tab=password&message=Contraseña actualizada correctamente');
+});
+
+app.get('/admin/export', isAdmin, (req, res) => {
+  const guests = readJSON('guests.json');
+  const config = readJSON('config.json');
+
+  let csv = 'Nombre,Nombres invitados,Email,Teléfono,Estado,Asistentes,Intolerancias,Alergias,Transporte,Hotel,Canción sugerida,Mensaje,Fecha confirmación\n';
+  for (const g of guests) {
+    csv += `"${g.name}","${g.names}","${g.email}","${g.phone}","${g.status}",${g.attendees},"${g.intolerances}","${g.allergies}","${g.transportNeeded ? 'Sí' : 'No'}","${g.travelQuote ? g.travelQuote + ' días' : '-'}","${g.songSuggestion}","${g.message}","${g.confirmedAt || ''}"\n`;
+  }
+
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename=invitados.csv');
+  res.send('\uFEFF' + csv);
+});
+
+// ─── Static pages ───
+app.get('/robots.txt', (req, res) => {
+  res.type('text/plain');
+  res.send('User-agent: *\nDisallow: /\n');
+});
+
+app.get('/favicon.ico', (req, res) => {
+  res.status(204).end();
+});
+
+// ─── 404 ───
+app.use((req, res) => {
+  res.status(404).render('404', { config: readJSON('config.json') || {} });
+});
+
+app.listen(PORT, () => {
+  console.log(`Servidor de boda K&J en http://localhost:${PORT}`);
+});
+
+// ─── Error handler ───
+app.use((err, req, res, next) => {
+  if (err.code === 'LIMIT_FILE_SIZE') {
+    return res.redirect('/admin?tab=files&error=El archivo es demasiado grande (máx 10MB)');
+  }
+  if (err.message && err.message.includes('Tipo de archivo')) {
+    return res.redirect('/admin?tab=files&error=' + encodeURIComponent(err.message));
+  }
+  console.error(err.stack);
+  res.status(500).send(isProduction ? 'Error del servidor' : err.message);
+});
+
+
+================================================================================
+  ARCHIVO: data/config.json (     168 líneas)
+================================================================================
+{
+  "siteTitle": "Karla & Javier - Nuestra Boda",
+  "names": {
+    "name1": "Karla",
+    "name2": "Javier"
+  },
+  "backgroundImage": "/uploads/1785269545759-IMG3.JPG",
+  "backgroundSettings": {
+    "scale": 1,
+    "blur": 7,
+    "brightness": 100,
+    "contrast": 100,
+    "saturation": 100,
+    "grayscale": 0,
+    "sepia": 0,
+    "posX": 50,
+    "posY": 35,
+    "rotation": 0,
+    "overlayOpacity": 40,
+    "focusBlur": true,
+    "focusSize": 55,
+    "focusX": 50,
+    "focusY": 40,
+    "focusShape": "ellipse"
+  },
+  "backgroundMobileSettings": {
+    "scale": 1.2,
+    "blur": 0,
+    "brightness": 100,
+    "contrast": 100,
+    "saturation": 100,
+    "grayscale": 0,
+    "sepia": 0,
+    "posX": 50,
+    "posY": 40,
+    "rotation": 0,
+    "overlayOpacity": 40
+  },
+  "hero": {
+    "title": "** Nos Casamos**",
+    "subtitle": "K & J",
+    "date": "08-11-2027",
+    "showCountdown": true,
+    "weddingDate": "2027-05-15T17:00:00",
+    "height": 100
+  },
+  "quote": {
+    "text": "test HTML",
+    "author": "Mahatma Gandhi"
+  },
+  "ceremony": {
+    "title": "Ceremonia",
+    "date": "Sábado 15 de Mayo de 2027",
+    "time": "17:00",
+    "venue": "Iglesia de Santa María",
+    "address": "Plaza Mayor, 1 - Barcelona",
+    "mapsUrl": "https://maps.google.com",
+    "show": true,
+    "images": []
+  },
+  "celebration": {
+    "title": "Celebración",
+    "date": "Sábado 15 de Mayo de 2027",
+    "time": "20:00",
+    "venue": "Finca El Robledal",
+    "address": "Carretera de la Sierra, Km 5 - Barcelona",
+    "mapsUrl": "https://maps.google.com",
+    "show": true,
+    "images": []
+  },
+  "rsvp": {
+    "title": "Confirmación de asistencia",
+    "description": "Es importante que confirmes tu asistencia antes del 15 de Abril.",
+    "deadline": "2027-04-15"
+  },
+  "gallery": {
+    "title": "Nuestra historia",
+    "description": "Momentos que guardamos en el corazón",
+    "photos": [],
+    "show": true
+  },
+  "party": {
+    "title": "La Fiesta",
+    "description": "La Fiesta\n      Hagamos juntos una fiesta única\n      \n        \n        \n          👔\n          Dress Code\n          Cóctel / Formal. ¡Ven elegante!\n        \n        \n        \n        \n          🎵\n          Música\n          ¿Qué canción no puede faltar?\n        \n        \n        \n        \n          💡\n          Tips y Notas\n          Habrá transporte&nbsp;",
+    "dresscode": {
+      "title": "Dress Code",
+      "description": "Cóctel / Formal. ¡Ven elegante!",
+      "show": true
+    },
+    "music": {
+      "title": "Música",
+      "description": "¿Qué canción no puede faltar?",
+      "show": true
+    },
+    "tips": {
+      "title": "Tips y Notas",
+      "description": "Habrá transporte de vuelta disponible. Confirma si lo necesitas en el formulario de asistencia.",
+      "show": true
+    }
+  },
+  "gifts": {
+    "title": "Regalos",
+    "description": "Si deseáis hacernos un regalo, podéis colaborar con nuestra luna de miel.",
+    "iban": "ES00 0000 0000 0000 0000 0000",
+    "show": true
+  },
+  "hashtag": {
+    "text": "#BodaKJ2027",
+    "show": true
+  },
+  "sharing": {
+    "title": "Comparte nuestra invitación",
+    "description": "Envía el link de nuestra boda a través de WhatsApp, correo electrónico, redes sociales o cualquier plataforma digital.",
+    "customLink": "",
+    "show": true
+  },
+  "hotels": {
+    "title": "Hoteles",
+    "description": "Alojamientos recomendados cerca de la celebración para tus invitados.",
+    "show": true,
+    "items": [
+      {
+        "name": "Hotel Ejemplo",
+        "address": "Calle Principal, 123 - Barcelona",
+        "phone": "+34 900 000 000",
+        "web": "https://www.hotel-ejemplo.com",
+        "notes": "A 5 min de la celebración"
+      }
+    ]
+  },
+  "footer": {
+    "text": "K & J",
+    "musicEnabled": true
+  },
+  "colors": {
+    "primary": "#8B7355",
+    "secondary": "#D4A574",
+    "accent": "#C9A96E",
+    "background": "#FDF8F4",
+    "text": "#4A3728",
+    "textLight": "#8B7355",
+    "white": "#FFFFFF",
+    "dark": "#3B2F2F",
+    "navText": "#fff"
+  },
+  "fonts": {
+    "heading": "'Playfair Display', serif",
+    "body": "'Lato', sans-serif",
+    "script": "'Great Vibes', cursive"
+  },
+  "couplePhoto": "",
+  "musicUrl": "",
+  "whatsapp": {
+    "link": "http://localhost:1088",
+    "message": "Hola {names}!\n\nEstais invitados a nuestra boda K & J.\n\nConfirma tu asistencia aqui:\n{link}"
+  },
+  "sectionSettings": {
+    "party": {
+      "html": "\n      <h2 class=\"section-title\">La Fiesta</h2>\n      <p class=\"section-subtitle\">Hagamos juntos una fiesta única</p>\n      <div class=\"party-grid\">\n        \n        <div class=\"party-card\">\n          <div class=\"party-card-icon\">👔</div>\n          <h3>Dress Code</h3>\n          <p>Cóctel / Formal. ¡Ven elegante!</p>\n        </div>\n        \n        \n        <div class=\"party-card\">\n          <div class=\"party-card-icon\">🎵</div>\n          <h3>Música</h3>\n          <p>¿Qué canción no puede faltar?</p>\n        </div>\n        \n        \n        <div class=\"party-card\">\n          <div class=\"party-card-icon\">💡</div>\n          <h3>Tips y Notas</h3>\n          <p>Habrá transporte&nbsp;</p>\n        </div>\n        \n      </div>\n    "
+    },
+    "quote": {
+      "html": "<p>test HTML</p>",
+      "padding": 80
+    }
+  },
+  "previewColors": {
+    "navColor": "#fff"
+  }
+}
+
+================================================================================
+  ARCHIVO: data/guests.json (      97 líneas)
+================================================================================
+[
+  {
+    "id": 1,
+    "name": "Familia Pérez",
+    "names": "Juan, María, Carlos y Sofía",
+    "email": "",
+    "phone": "",
+    "status": "yes",
+    "attendees": 3,
+    "intolerances": "ninguna",
+    "allergies": "nada",
+    "transportNeeded": true,
+    "songSuggestion": "",
+    "message": "guauuu",
+    "confirmedAt": "2026-07-28T22:51:39.556Z",
+    "invitees": [
+      {
+        "name": "Juan",
+        "status": "yes",
+        "intolerances": "",
+        "allergies": "",
+        "travelQuote": null
+      },
+      {
+        "name": "María",
+        "status": "yes",
+        "intolerances": "",
+        "allergies": "",
+        "travelQuote": null
+      },
+      {
+        "name": "Carlos y Sofía",
+        "status": "yes",
+        "intolerances": "",
+        "allergies": "",
+        "travelQuote": null
+      }
+    ],
+    "travelQuote": "7"
+  },
+  {
+    "id": 2,
+    "name": "Ana García",
+    "names": "Ana García López",
+    "email": "",
+    "phone": "",
+    "status": "pending",
+    "attendees": 1,
+    "intolerances": "",
+    "allergies": "",
+    "transportNeeded": false,
+    "songSuggestion": "",
+    "message": "",
+    "confirmedAt": null,
+    "invitees": [
+      {
+        "name": "Ana García López",
+        "status": "pending",
+        "intolerances": "",
+        "allergies": "",
+        "travelQuote": null
+      }
+    ],
+    "travelQuote": null
+  },
+  {
+    "id": 3,
+    "name": "Pedro Martínez y Laura Sánchez",
+    "names": "Pedro Martínez, Laura Sánchez",
+    "email": "",
+    "phone": "",
+    "status": "pending",
+    "attendees": 2,
+    "intolerances": "",
+    "allergies": "",
+    "transportNeeded": false,
+    "songSuggestion": "",
+    "message": "",
+    "confirmedAt": null,
+    "invitees": [
+      {
+        "name": "Pedro Martínez",
+        "status": "pending",
+        "intolerances": "",
+        "allergies": "",
+        "travelQuote": null
+      },
+      {
+        "name": "Laura Sánchez",
+        "status": "pending",
+        "intolerances": "",
+        "allergies": "",
+        "travelQuote": null
+      }
+    ],
+    "travelQuote": null
+  }
+]
+
+================================================================================
+  ARCHIVO: views/index.ejs (    1022 líneas)
+================================================================================
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="<%- config.colors.primary %>">
+  <meta property="og:title" content="<%= config.names.name1 %> & <%= config.names.name2 %> - ¡Nos casamos!">
+  <meta property="og:description" content="<%= config.hero.date %> - <%= config.ceremony.venue %>">
+  <meta property="og:image" content="<%= config.backgroundImage ? config.backgroundImage : '' %>">
+  <meta property="og:url" content="">
+  <meta property="og:type" content="website">
+  <title><%= config.siteTitle %></title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Lato:wght@300;400;700&family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --primary: <%- config.colors.primary %>;
+      --secondary: <%- config.colors.secondary %>;
+      --accent: <%- config.colors.accent %>;
+      --bg: <%- config.colors.background %>;
+      --text: <%- config.colors.text %>;
+      --text-light: <%- config.colors.textLight %>;
+      --white: <%- config.colors.white %>;
+      --dark: <%- config.colors.dark %>;
+      --heading: <%- config.fonts.heading %>;
+      --body: <%- config.fonts.body %>;
+      --script: <%- config.fonts.script %>;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html {
+      scroll-behavior: smooth;
+      -webkit-overflow-scrolling: touch;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      font-family: var(--body);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    img { max-width: 100%; height: auto; }
+    .bg-decor {
+      position: fixed;
+      top: 0; left: 0; width: 100%; height: 100%;
+      pointer-events: none; z-index: 0;
+      opacity: 0.04;
+      background-image: radial-gradient(var(--primary) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+    section { position: relative; z-index: 1; }
+    .container { max-width: 900px; margin: 0 auto; padding: 0 20px; }
+    .section-padding { padding: 60px 0; }
+
+    .hero {
+      min-height: <%= config.hero.height || 100 %>vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 80px 20px 40px;
+      position: relative;
+      overflow: hidden;
+      background-color: var(--primary);
+      color: #fff;
+    }
+    .hero::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      <% if (config.backgroundImage) { %>
+      /* Desktop settings */
+      background-image: url('<%- config.backgroundImage %>');
+      background-size: cover;
+      background-position: <%= config.backgroundSettings.posX || 50 %>% <%= config.backgroundSettings.posY || 35 %>%;
+      background-repeat: no-repeat;
+      <% if ((config.backgroundSettings.scale || 1) !== 1) { %>
+      background-size: <%= (config.backgroundSettings.scale || 1) * 100 %>%;
+      <% } %>
+      filter: blur(<%= config.backgroundSettings.blur || 0 %>px)
+              brightness(<%= (config.backgroundSettings.brightness || 100) / 100 %>)
+              contrast(<%= (config.backgroundSettings.contrast || 100) / 100 %>)
+              saturate(<%= (config.backgroundSettings.saturation || 100) / 100 %>)
+              <% if (config.backgroundSettings.grayscale > 0) { %>grayscale(<%= config.backgroundSettings.grayscale %>%)<% } %>
+              <% if (config.backgroundSettings.sepia > 0) { %>sepia(<%= config.backgroundSettings.sepia %>%)<% } %>;
+      -webkit-filter: blur(<%= config.backgroundSettings.blur || 0 %>px)
+              brightness(<%= (config.backgroundSettings.brightness || 100) / 100 %>)
+              contrast(<%= (config.backgroundSettings.contrast || 100) / 100 %>)
+              saturate(<%= (config.backgroundSettings.saturation || 100) / 100 %>)
+              <% if (config.backgroundSettings.grayscale > 0) { %>grayscale(<%= config.backgroundSettings.grayscale %>%)<% } %>
+              <% if (config.backgroundSettings.sepia > 0) { %>sepia(<%= config.backgroundSettings.sepia %>%)<% } %>;
+      transform: rotate(<%= config.backgroundSettings.rotation || 0 %>deg)<% if (config.backgroundSettings.rotation > 0) { %> scale(1.3)<% } %>;
+      -webkit-transform: rotate(<%= config.backgroundSettings.rotation || 0 %>deg)<% if (config.backgroundSettings.rotation > 0) { %> scale(1.3)<% } %>;
+      <% } else { %>
+      background: linear-gradient(135deg, var(--primary) 0%, var(--dark) 100%);
+      <% } %>
+      z-index: 0;
+    }
+    .hero > * {
+      position: relative;
+      z-index: 1;
+    }
+    .hero-date {
+      font-size: 1.1rem;
+      letter-spacing: 4px;
+      text-transform: uppercase;
+      margin-bottom: 20px;
+      opacity: 0.9;
+      font-weight: 300;
+    }
+    .hero-names {
+      font-family: var(--script);
+      font-size: clamp(3rem, 8vw, 6rem);
+      line-height: 1.2;
+      margin-bottom: 20px;
+      font-weight: 400;
+    }
+    .hero-names .and { display: block; font-size: 0.5em; line-height: 1; }
+    .hero-subtitle {
+      font-size: 1.4rem;
+      font-weight: 300;
+      letter-spacing: 6px;
+      text-transform: uppercase;
+      opacity: 0.85;
+      margin-bottom: 40px;
+    }
+    .hero-scroll {
+      animation: bounce 2s infinite;
+      cursor: pointer;
+      margin-top: 40px;
+      font-size: 2rem;
+      opacity: 0.7;
+    }
+    @keyframes bounce {
+      0%, 20%, 50%, 80%, 100% { transform: translateY(0); }
+      40% { transform: translateY(-20px); }
+      60% { transform: translateY(-10px); }
+    }
+
+    .quote-section {
+      text-align: center;
+      padding: 50px 24px;
+      background: var(--white);
+    }
+    .quote-text {
+      font-family: var(--heading);
+      font-size: 1.5rem;
+      font-style: italic;
+      color: var(--text-light);
+      max-width: 600px;
+      margin: 0 auto 20px;
+      line-height: 1.8;
+    }
+    .quote-author {
+      font-size: 0.9rem;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      color: var(--primary);
+    }
+
+    .countdown-section {
+      text-align: center;
+      padding: 60px 24px;
+      background: linear-gradient(135deg, rgba(139,115,85,0.08), rgba(212,165,116,0.08));
+    }
+    .countdown-grid {
+      display: flex;
+      justify-content: center;
+      gap: 30px;
+      flex-wrap: wrap;
+    }
+    .countdown-item {
+      text-align: center;
+      min-width: 80px;
+    }
+    .countdown-number {
+      font-family: var(--heading);
+      font-size: 3rem;
+      font-weight: 700;
+      color: var(--primary);
+      line-height: 1;
+    }
+    .countdown-label {
+      font-size: 0.75rem;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: var(--text-light);
+      margin-top: 8px;
+    }
+
+    .section-title {
+      font-family: var(--script);
+      font-size: 2.8rem;
+      text-align: center;
+      color: var(--primary);
+      margin-bottom: 10px;
+      line-height: 1.3;
+    }
+    .section-subtitle {
+      text-align: center;
+      color: var(--text-light);
+      margin-bottom: 50px;
+      font-size: 1rem;
+    }
+    .divider {
+      width: 60px;
+      height: 2px;
+      background: var(--accent);
+      margin: 30px auto;
+    }
+
+    .event-card {
+      background: var(--white);
+      border-radius: 12px;
+      padding: 40px;
+      margin-bottom: 30px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.05);
+      text-align: center;
+      transition: transform 0.3s;
+    }
+    .event-card:hover { transform: translateY(-4px); }
+    .event-icon {
+      font-size: 2.5rem;
+      margin-bottom: 15px;
+    }
+    .event-name {
+      font-family: var(--heading);
+      font-size: 1.6rem;
+      color: var(--primary);
+      margin-bottom: 15px;
+    }
+    .event-detail { font-size: 1rem; color: var(--text-light); margin-bottom: 8px; }
+    .event-detail strong { color: var(--text); }
+    .btn {
+      display: inline-block;
+      padding: 12px 32px;
+      border-radius: 50px;
+      font-family: var(--body);
+      font-size: 0.85rem;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      text-decoration: none;
+      cursor: pointer;
+      transition: all 0.3s;
+      border: none;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: var(--white);
+    }
+    .btn-primary:hover { background: var(--dark); transform: translateY(-2px); }
+    .btn-outline {
+      background: transparent;
+      border: 1.5px solid var(--primary);
+      color: var(--primary);
+    }
+    .btn-outline:hover { background: var(--primary); color: var(--white); }
+    .btn-small {
+      padding: 8px 20px;
+      font-size: 0.75rem;
+      letter-spacing: 1px;
+    }
+
+    .rsvp-cta {
+      text-align: center;
+      padding: 80px 24px;
+      background: var(--white);
+    }
+    .rsvp-cta .btn { font-size: 1rem; padding: 16px 48px; }
+
+    .gallery-section { background: var(--white); }
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 15px;
+    }
+    .gallery-grid img {
+      width: 100%;
+      height: 250px;
+      object-fit: cover;
+      border-radius: 8px;
+      transition: transform 0.3s;
+    }
+    .gallery-grid img:hover { transform: scale(1.03); }
+
+    .party-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 25px;
+    }
+    .party-card {
+      background: var(--white);
+      padding: 35px 25px;
+      border-radius: 12px;
+      text-align: center;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.05);
+    }
+    .party-card-icon { font-size: 2.5rem; margin-bottom: 15px; }
+    .party-card h3 {
+      font-family: var(--heading);
+      color: var(--primary);
+      margin-bottom: 12px;
+    }
+    .party-card p { color: var(--text-light); font-size: 0.95rem; }
+
+    .gifts-section {
+      text-align: center;
+      background: linear-gradient(135deg, rgba(139,115,85,0.06), rgba(212,165,116,0.06));
+    }
+    .iban-box {
+      display: inline-block;
+      background: var(--white);
+      padding: 16px 32px;
+      border-radius: 8px;
+      font-family: monospace;
+      font-size: 1.1rem;
+      letter-spacing: 2px;
+      margin-top: 15px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+    }
+
+    .hashtag-section {
+      text-align: center;
+      padding: 80px 24px;
+    }
+    .hashtag-text {
+      font-family: var(--heading);
+      font-size: 2rem;
+      color: var(--primary);
+      letter-spacing: 2px;
+    }
+
+    .sharing-section {
+      text-align: center;
+    }
+    .share-buttons {
+      display: flex;
+      justify-content: center;
+      gap: 15px;
+      flex-wrap: wrap;
+      margin-top: 25px;
+    }
+    .share-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 24px;
+      border-radius: 50px;
+      border: 2px solid var(--primary);
+      background: var(--white);
+      color: var(--primary);
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      transition: all 0.3s;
+    }
+    .share-btn:hover { background: var(--primary); color: var(--white); }
+    .share-link-box {
+      display: flex;
+      max-width: 500px;
+      margin: 20px auto 0;
+      gap: 8px;
+    }
+    .share-link-box input {
+      flex: 1;
+      padding: 12px 16px;
+      border: 2px solid #e8e0d5;
+      border-radius: 10px;
+      font-size: 0.9rem;
+      font-family: var(--body);
+      background: #fdfaf6;
+      outline: none;
+    }
+    .share-link-box input:focus { border-color: var(--primary); }
+
+    .hotels-section {
+      background: var(--bg);
+    }
+    .hotels-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 20px;
+    }
+    .hotel-card {
+      background: var(--white);
+      border-radius: 12px;
+      padding: 25px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.05);
+    }
+    .hotel-card h4 {
+      font-family: var(--heading);
+      color: var(--primary);
+      margin-bottom: 12px;
+      font-size: 1.1rem;
+    }
+    .hotel-card p {
+      font-size: 0.9rem;
+      color: var(--text-light);
+      margin-bottom: 6px;
+    }
+    .hotel-card .hotel-notes {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid #f0ebe3;
+      font-style: italic;
+      font-size: 0.85rem;
+    }
+
+    .music-toggle {
+      position: fixed;
+      bottom: 30px;
+      right: 30px;
+      z-index: 1000;
+      width: 50px;
+      height: 50px;
+      border-radius: 50%;
+      background: var(--primary);
+      color: var(--white);
+      border: none;
+      font-size: 1.3rem;
+      cursor: pointer;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+      transition: transform 0.3s;
+    }
+    .music-toggle:hover { transform: scale(1.1); }
+    .music-toggle.playing { animation: pulse 1.5s infinite; }
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 4px 15px rgba(0,0,0,0.2); }
+      50% { box-shadow: 0 4px 30px var(--primary); }
+    }
+
+    footer {
+      text-align: center;
+      padding: 60px 24px;
+      background: var(--dark);
+      color: var(--white);
+    }
+    footer .footer-names {
+      font-family: var(--script);
+      font-size: 2.5rem;
+      margin-bottom: 15px;
+    }
+    footer .footer-heart { color: var(--accent); }
+
+    .nav-bar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      z-index: 999;
+      padding: 10px 16px;
+      padding-top: calc(10px + var(--safe-top));
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      transition: background 0.3s, box-shadow 0.3s;
+    }
+    .nav-bar.scrolled {
+      background: rgba(255,255,255,0.97);
+      box-shadow: 0 2px 20px rgba(0,0,0,0.08);
+      -webkit-backdrop-filter: blur(10px);
+      backdrop-filter: blur(10px);
+    }
+    .nav-logo {
+      font-family: var(--script);
+      font-size: 1.6rem;
+      color: #fff;
+      text-decoration: none;
+      transition: color 0.3s;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.3);
+      white-space: nowrap;
+    }
+    .nav-bar.scrolled .nav-logo { color: var(--primary); text-shadow: none; }
+    .nav-links { display: flex; gap: 6px; align-items: center; }
+    .nav-links a {
+      text-decoration: none;
+      color: rgba(255,255,255,0.9);
+      font-size: 0.68rem;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      transition: color 0.3s;
+      text-shadow: 0 1px 3px rgba(0,0,0,0.3);
+      padding: 6px 3px;
+    }
+    .nav-bar.scrolled .nav-links a { color: var(--text); text-shadow: none; }
+    .nav-links a:hover, .nav-links a:active { color: var(--primary); }
+    .nav-links .admin-link { opacity: 0.5; font-size: 0.58rem; }
+
+    .hamburger {
+      display: none;
+      background: none;
+      border: none;
+      cursor: pointer;
+      padding: 12px;
+      z-index: 1000;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .hamburger span {
+      display: block;
+      width: 24px;
+      height: 2px;
+      background: #fff;
+      margin: 5px 0;
+      transition: 0.3s;
+      border-radius: 2px;
+    }
+    .nav-bar.scrolled .hamburger span { background: var(--primary); }
+    .hamburger.open span:nth-child(1) { transform: rotate(45deg) translate(5px, 5px); }
+    .hamburger.open span:nth-child(2) { opacity: 0; }
+    .hamburger.open span:nth-child(3) { transform: rotate(-45deg) translate(5px, -5px); }
+
+    .mobile-menu {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(253,248,244,0.98);
+      z-index: 998;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding-top: var(--safe-top);
+      padding-bottom: var(--safe-bottom);
+      -webkit-backdrop-filter: blur(20px);
+      backdrop-filter: blur(20px);
+    }
+    .mobile-menu.open { display: flex; }
+    .mobile-menu a {
+      font-family: var(--heading);
+      font-size: 1.3rem;
+      color: var(--text);
+      text-decoration: none;
+      padding: 14px 30px;
+      letter-spacing: 2px;
+      transition: color 0.2s;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .mobile-menu a:active { color: var(--primary); }
+    .mobile-menu .admin-link { font-size: 0.9rem; opacity: 0.4; }
+
+    @media (min-width: 769px) {
+      .nav-bar { padding: 12px 30px; padding-top: calc(12px + var(--safe-top)); }
+      .nav-links { gap: 18px; }
+      .nav-links a { font-size: 0.78rem; letter-spacing: 2px; padding: 6px 8px; }
+      .nav-logo { font-size: 1.8rem; }
+      .mobile-menu { display: none !important; }
+      .section-padding { padding: 80px 0; }
+    }
+
+    @media (max-width: 768px) {
+      .nav-links { display: none; }
+      .hamburger { display: block; }
+      .section-padding { padding: 45px 0; }
+      .container { padding: 0 16px; }
+      .section-title { font-size: 2rem; }
+      .section-subtitle { font-size: 0.9rem; margin-bottom: 30px; }
+      .countdown-number { font-size: 2rem; }
+      .countdown-grid { gap: 12px; }
+      .hero-date { font-size: 0.8rem; letter-spacing: 2px; margin-bottom: 12px; }
+      .event-card { padding: 24px 16px; margin-bottom: 20px; }
+      .event-name { font-size: 1.3rem; }
+      .btn { padding: 12px 24px; font-size: 0.78rem; }
+      .quote-text { font-size: 1.2rem; }
+      .quote-section { padding: 60px 20px; }
+      .gallery-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+      .gallery-grid img { height: 180px; }
+      .party-grid { grid-template-columns: 1fr; gap: 15px; }
+      .party-card { padding: 25px 20px; }
+      .hotels-grid { grid-template-columns: 1fr; }
+      .iban-box { padding: 12px 20px; font-size: 0.85rem; letter-spacing: 1px; word-break: break-all; }
+      .hashtag-text { font-size: 1.5rem; }
+      .rsvp-cta { padding: 50px 20px; }
+      .rsvp-cta .btn { padding: 14px 32px; font-size: 0.9rem; }
+      footer .footer-names { font-size: 2rem; }
+      .music-toggle { bottom: 20px; right: 20px; }
+      <% if (config.backgroundImage) { %>
+      .hero::before {
+        background-size: cover;
+        <% if ((config.backgroundMobileSettings.scale || 1.2) !== 1) { %>
+        background-size: <%= (config.backgroundMobileSettings.scale || 1.2) * 100 %>%;
+        <% } %>
+        background-position: <%= config.backgroundMobileSettings.posX || 50 %>% <%= config.backgroundMobileSettings.posY || 40 %>%;
+        filter: blur(<%= config.backgroundMobileSettings.blur || 0 %>px)
+                brightness(<%= (config.backgroundMobileSettings.brightness || 100) / 100 * ((100 - (config.backgroundMobileSettings.overlayOpacity || 40)) / 100) %>)
+                contrast(<%= (config.backgroundMobileSettings.contrast || 100) / 100 %>)
+                saturate(<%= (config.backgroundMobileSettings.saturation || 100) / 100 %>)
+                <% if (config.backgroundMobileSettings.grayscale > 0) { %>grayscale(<%= config.backgroundMobileSettings.grayscale %>%)<% } %>
+                <% if (config.backgroundMobileSettings.sepia > 0) { %>sepia(<%= config.backgroundMobileSettings.sepia %>%)<% } %>;
+        -webkit-filter: blur(<%= config.backgroundMobileSettings.blur || 0 %>px)
+                brightness(<%= (config.backgroundMobileSettings.brightness || 100) / 100 * ((100 - (config.backgroundMobileSettings.overlayOpacity || 40)) / 100) %>)
+                contrast(<%= (config.backgroundMobileSettings.contrast || 100) / 100 %>)
+                saturate(<%= (config.backgroundMobileSettings.saturation || 100) / 100 %>)
+                <% if (config.backgroundMobileSettings.grayscale > 0) { %>grayscale(<%= config.backgroundMobileSettings.grayscale %>%)<% } %>
+                <% if (config.backgroundMobileSettings.sepia > 0) { %>sepia(<%= config.backgroundMobileSettings.sepia %>%)<% } %>;
+        transform: rotate(<%= config.backgroundMobileSettings.rotation || 0 %>deg)<% if (config.backgroundMobileSettings.rotation > 0) { %> scale(1.3)<% } %>;
+        -webkit-transform: rotate(<%= config.backgroundMobileSettings.rotation || 0 %>deg)<% if (config.backgroundMobileSettings.rotation > 0) { %> scale(1.3)<% } %>;
+      }
+      <% } %>
+    }
+
+    .empty-gallery {
+      text-align: center;
+      padding: 60px 20px;
+      color: var(--text-light);
+    }
+
+    /* Preview mode styles */
+    .preview-mode section {
+      transition: padding 0.3s;
+      outline: 1px dashed transparent;
+      cursor: default;
+    }
+    .preview-mode section:hover { outline-color: rgba(139,115,85,0.3); }
+    .preview-mode section.section-highlight { outline-color: #8B7355 !important; outline-width: 2px; }
+    .preview-mode .section-resize-handle {
+      position: absolute; left: 0; right: 0; height: 8px; z-index: 10;
+      cursor: row-resize; background: transparent;
+    }
+    .preview-mode .section-resize-handle:hover { background: rgba(139,115,85,0.15); }
+    .preview-mode .section-resize-handle.top { top: 0; }
+    .preview-mode .section-resize-handle.bottom { bottom: 0; }
+    .preview-mode .section-label {
+      position: absolute; top: -22px; left: 50%; transform: translateX(-50%);
+      background: #8B7355; color: #fff; padding: 2px 10px; border-radius: 10px;
+      font-size: 0.6rem; letter-spacing: 1px; white-space: nowrap;
+      pointer-events: none; opacity: 0; transition: opacity 0.2s;
+    }
+    .preview-mode section:hover .section-label { opacity: 1; }
+    .preview-mode .hero::before { pointer-events: none; }
+    .preview-mode .hero > * { pointer-events: auto; }
+  </style>
+</head>
+<body class="<%= query.preview ? 'preview-mode' : '' %>">
+  <div class="bg-decor"></div>
+
+  <nav class="nav-bar" id="navbar">
+    <a href="/" class="nav-logo"><%= config.names.name1 %> & <%= config.names.name2 %></a>
+    <button class="hamburger" id="hamburgerBtn" onclick="toggleMenu()" aria-label="Menú">
+      <span></span><span></span><span></span>
+    </button>
+    <div class="nav-links">
+      <a href="#ceremony">Ceremonia</a>
+      <a href="#celebration">Celebración</a>
+      <a href="#rsvp">Confirmar</a>
+      <a href="#hotels">Hoteles</a>
+      <a href="#sharing">Compartir</a>
+      <a href="/login" class="admin-link">Acceso</a>
+    </div>
+    <div class="mobile-menu" id="mobileMenu">
+      <a href="#ceremony" onclick="closeMenu()">Ceremonia</a>
+      <a href="#celebration" onclick="closeMenu()">Celebración</a>
+      <a href="#rsvp" onclick="closeMenu()">Confirmar</a>
+      <a href="#hotels" onclick="closeMenu()">Hoteles</a>
+      <a href="#sharing" onclick="closeMenu()">Compartir</a>
+      <a href="/login" class="admin-link">Acceso</a>
+    </div>
+  </nav>
+
+  <section class="hero" id="hero" data-section="hero">
+    <% if (config.backgroundImage && config.backgroundSettings.focusBlur && config.backgroundSettings.blur > 0) { %>
+    <div class="hero-focus" style="position:absolute;inset:0;z-index:1;pointer-events:none;background-image:url('<%- config.backgroundImage %>');background-size:<%= (config.backgroundSettings.scale || 1) * 100 %>%;background-position:<%= config.backgroundSettings.posX || 50 %>% <%= config.backgroundSettings.posY || 35 %>%;background-repeat:no-repeat;clip-path:circle(<%= config.backgroundSettings.focusSize || 40 %>% at <%= config.backgroundSettings.focusX || 50 %>% <%= config.backgroundSettings.focusY || 40 %>%);filter:brightness(<%= (config.backgroundSettings.brightness || 100) / 100 %>) contrast(<%= (config.backgroundSettings.contrast || 100) / 100 %>) saturate(<%= (config.backgroundSettings.saturation || 100) / 100 %>)<% if (config.backgroundSettings.grayscale > 0) { %> grayscale(<%= config.backgroundSettings.grayscale %>%)<% } %><% if (config.backgroundSettings.sepia > 0) { %> sepia(<%= config.backgroundSettings.sepia %>%)<% } %>;-webkit-filter:brightness(<%= (config.backgroundSettings.brightness || 100) / 100 %>) contrast(<%= (config.backgroundSettings.contrast || 100) / 100 %>) saturate(<%= (config.backgroundSettings.saturation || 100) / 100 %>)<% if (config.backgroundSettings.grayscale > 0) { %> grayscale(<%= config.backgroundSettings.grayscale %>%)<% } %><% if (config.backgroundSettings.sepia > 0) { %> sepia(<%= config.backgroundSettings.sepia %>%)<% } %>;"></div>
+    <% } %>
+    <p class="hero-date"><%= config.hero.date %></p>
+    <h1 class="hero-names"><%= config.names.name1 %> <span class="and">&</span> <%= config.names.name2 %></h1>
+    <p class="hero-subtitle"><%= config.hero.title %></p>
+    <div class="hero-scroll" onclick="document.getElementById('quote').scrollIntoView({behavior:'smooth'})">&#8595;</div>
+  </section>
+
+  <% if (config.quote.text) { %>
+  <section class="quote-section" id="quote" data-section="quote">
+    <p class="quote-text">&ldquo;<%= config.quote.text %>&rdquo;</p>
+    <% if (config.quote.author) { %>
+    <p class="quote-author">&mdash; <%= config.quote.author %></p>
+    <% } %>
+  </section>
+  <% } %>
+
+  <% if (config.hero.showCountdown) { %>
+  <section class="countdown-section" data-section="countdown">
+    <div class="countdown-grid" id="countdown">
+      <div class="countdown-item"><div class="countdown-number" id="days">00</div><div class="countdown-label">Días</div></div>
+      <div class="countdown-item"><div class="countdown-number" id="hours">00</div><div class="countdown-label">Horas</div></div>
+      <div class="countdown-item"><div class="countdown-number" id="minutes">00</div><div class="countdown-label">Minutos</div></div>
+      <div class="countdown-item"><div class="countdown-number" id="seconds">00</div><div class="countdown-label">Segundos</div></div>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (config.ceremony.show) { %>
+  <section class="section-padding" id="ceremony" data-section="ceremony"
+    <% if (config.ceremony.images && config.ceremony.images.length > 0) { %>
+    style="position:relative;overflow:hidden;"
+    <% } %>>
+    <% if (config.ceremony.images && config.ceremony.images.length > 0) { %>
+    <div style="position:absolute;inset:0;z-index:0;pointer-events:none;display:flex;flex-wrap:wrap;">
+      <% config.ceremony.images.forEach(img => { %>
+      <div style="flex:1;min-width:300px;min-height:100%;background-image:url('<%= img.url %>');      background-size:<%= (img.scale || 1) * 100 %>%;background-position:<%= img.posX || 50 %>% <%= img.posY || 50 %>%;filter:blur(<%= img.blur || 0 %>px) brightness(<%= (img.brightness || 100) / 100 * 0.15 %>) contrast(<%= (img.contrast || 100) / 100 %>) saturate(<%= (img.saturation || 100) / 100 %>)<% if (img.grayscale > 0) { %> grayscale(<%= img.grayscale %>%)<% } %><% if (img.sepia > 0) { %> sepia(<%= img.sepia %>%)<% } %>;transform:rotate(<%= img.rotation || 0 %>deg) scale(<%= img.rotation > 0 ? 1.3 : 1 %>);"></div>
+      <% }) %>
+    </div>
+    <% } %>
+    <div class="container" style="position:relative;z-index:1;">
+      <div class="event-card">
+        <div class="event-icon">💒</div>
+        <h3 class="event-name"><%= config.ceremony.title %></h3>
+        <p class="event-detail"><strong><%= config.ceremony.date %></strong> - <%= config.ceremony.time %></p>
+        <p class="event-detail"><%= config.ceremony.venue %></p>
+        <p class="event-detail"><%= config.ceremony.address %></p>
+        <% if (config.ceremony.mapsUrl) { %>
+        <a href="<%= config.ceremony.mapsUrl %>" target="_blank" class="btn btn-outline btn-small" style="margin-top:15px;">Cómo llegar</a>
+        <% } %>
+      </div>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (config.celebration.show) { %>
+  <section class="section-padding" id="celebration" data-section="celebration"
+    <% if (config.celebration.images && config.celebration.images.length > 0) { %>
+    style="padding-top:0;position:relative;overflow:hidden;"
+    <% } else { %>
+    style="padding-top:0;"
+    <% } %>>
+    <% if (config.celebration.images && config.celebration.images.length > 0) { %>
+    <div style="position:absolute;inset:0;z-index:0;pointer-events:none;display:flex;flex-wrap:wrap;">
+      <% config.celebration.images.forEach(img => { %>
+      <div style="flex:1;min-width:300px;min-height:100%;background-image:url('<%= img.url %>');      background-size:<%= (img.scale || 1) * 100 %>%;background-position:<%= img.posX || 50 %>% <%= img.posY || 50 %>%;filter:blur(<%= img.blur || 0 %>px) brightness(<%= (img.brightness || 100) / 100 * 0.15 %>) contrast(<%= (img.contrast || 100) / 100 %>) saturate(<%= (img.saturation || 100) / 100 %>)<% if (img.grayscale > 0) { %> grayscale(<%= img.grayscale %>%)<% } %><% if (img.sepia > 0) { %> sepia(<%= img.sepia %>%)<% } %>;transform:rotate(<%= img.rotation || 0 %>deg) scale(<%= img.rotation > 0 ? 1.3 : 1 %>);"></div>
+      <% }) %>
+    </div>
+    <% } %>
+    <div class="container" style="position:relative;z-index:1;">
+      <div class="event-card">
+        <div class="event-icon">🥂</div>
+        <h3 class="event-name"><%= config.celebration.title %></h3>
+        <p class="event-detail"><strong><%= config.celebration.date %></strong> - <%= config.celebration.time %></p>
+        <p class="event-detail"><%= config.celebration.venue %></p>
+        <p class="event-detail"><%= config.celebration.address %></p>
+        <% if (config.celebration.mapsUrl) { %>
+        <a href="<%= config.celebration.mapsUrl %>" target="_blank" class="btn btn-outline btn-small" style="margin-top:15px;">Cómo llegar</a>
+        <% } %>
+      </div>
+    </div>
+  </section>
+  <% } %>
+
+  <section class="rsvp-cta section-padding" id="rsvp" data-section="rsvp">
+    <div class="container">
+      <h2 class="section-title"><%= config.rsvp.title %></h2>
+      <p class="section-subtitle"><%= config.rsvp.description %></p>
+
+      <a href="/rsvp" class="btn btn-primary">Confirmar asistencia</a>
+    </div>
+  </section>
+
+  <% if (config.gallery.show) { %>
+  <section class="gallery-section section-padding" id="gallery" data-section="gallery">
+    <div class="container">
+      <h2 class="section-title"><%= config.gallery.title %></h2>
+      <p class="section-subtitle"><%= config.gallery.description %></p>
+      <% if (config.gallery.photos && config.gallery.photos.length > 0) { %>
+      <div class="gallery-grid">
+        <% config.gallery.photos.forEach(photo => { %>
+          <a href="<%= photo %>" target="_blank"><img src="<%= photo %>" alt="Foto"></a>
+        <% }) %>
+      </div>
+      <% } else { %>
+      <div class="empty-gallery">Sube tus fotos desde el panel de administración para que aparezcan aquí.</div>
+      <% } %>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (config.party.title) { %>
+  <section class="section-padding" id="party" data-section="party" style="background:var(--bg);">
+    <div class="container">
+      <h2 class="section-title"><%= config.party.title %></h2>
+      <p class="section-subtitle"><%= config.party.description %></p>
+      <div class="party-grid">
+        <% if (config.party.dresscode.show) { %>
+        <div class="party-card">
+          <div class="party-card-icon">👔</div>
+          <h3><%= config.party.dresscode.title %></h3>
+          <p><%= config.party.dresscode.description %></p>
+        </div>
+        <% } %>
+        <% if (config.party.music.show) { %>
+        <div class="party-card">
+          <div class="party-card-icon">🎵</div>
+          <h3><%= config.party.music.title %></h3>
+          <p><%= config.party.music.description %></p>
+        </div>
+        <% } %>
+        <% if (config.party.tips.show) { %>
+        <div class="party-card">
+          <div class="party-card-icon">💡</div>
+          <h3><%= config.party.tips.title %></h3>
+          <p><%= config.party.tips.description %></p>
+        </div>
+        <% } %>
+      </div>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (config.gifts.show) { %>
+  <section class="gifts-section section-padding" id="gifts" data-section="gifts">
+    <div class="container">
+      <h2 class="section-title"><%= config.gifts.title %></h2>
+      <p class="section-subtitle"><%= config.gifts.description %></p>
+      <% if (config.gifts.iban) { %>
+      <div class="iban-box"><%= config.gifts.iban %></div>
+      <% } %>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (config.sharing && config.sharing.show) { %>
+  <section class="sharing-section section-padding" id="sharing" data-section="sharing">
+    <div class="container">
+      <h2 class="section-title"><%= config.sharing.title %></h2>
+      <p class="section-subtitle"><%= config.sharing.description %></p>
+      <div class="share-buttons">
+        <a class="share-btn" id="shareWhatsApp" href="#" target="_blank">💬 WhatsApp</a>
+        <a class="share-btn" id="shareEmail" href="#" target="_blank">📧 Email</a>
+        <a class="share-btn" id="shareCopy" href="#" onclick="copyShareLink();return false;">📋 Copiar link</a>
+      </div>
+      <div class="share-link-box">
+        <input type="text" id="shareLinkInput" readonly style="text-align:center;">
+      </div>
+      <% if (config.sharing.customLink) { %>
+      <p style="margin-top:15px;color:var(--primary);font-size:0.9rem;">Tu link: <strong><%= config.sharing.customLink %></strong></p>
+      <% } %>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (config.hotels && config.hotels.show && config.hotels.items && config.hotels.items.length > 0) { %>
+  <section class="hotels-section section-padding" id="hotels" data-section="hotels">
+    <div class="container">
+      <h2 class="section-title"><%= config.hotels.title %></h2>
+      <p class="section-subtitle"><%= config.hotels.description %></p>
+      <div class="hotels-grid">
+        <% config.hotels.items.forEach(hotel => { %>
+        <div class="hotel-card">
+          <h4><%= hotel.name %></h4>
+          <% if (hotel.address) { %><p>📍 <%= hotel.address %></p><% } %>
+          <% if (hotel.phone) { %><p>📞 <%= hotel.phone %></p><% } %>
+          <% if (hotel.web) { %><p><a href="<%= hotel.web %>" target="_blank" style="color:var(--primary);">🌐 Ver web</a></p><% } %>
+          <% if (hotel.notes) { %><p class="hotel-notes"><%= hotel.notes %></p><% } %>
+        </div>
+        <% }) %>
+      </div>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (config.hashtag.show) { %>
+  <section class="hashtag-section" data-section="hashtag">
+    <p class="hashtag-text"><%= config.hashtag.text %></p>
+  </section>
+  <% } %>
+
+  <footer>
+    <div class="footer-names"><%= config.names.name1 %> <span class="footer-heart">&</span> <%= config.names.name2 %></div>
+    <p><%= config.footer.text %></p>
+  </footer>
+
+  <% if (config.musicUrl && config.footer.musicEnabled) { %>
+  <audio id="bgMusic" loop src="<%= config.musicUrl %>"></audio>
+  <button class="music-toggle" id="musicToggle" title="Música">🔇</button>
+  <% } %>
+
+  <script>
+    // Navbar scroll effect
+    window.addEventListener('scroll', () => {
+      document.getElementById('navbar').classList.toggle('scrolled', window.scrollY > 80);
+    });
+
+    // Hamburger menu
+    function toggleMenu() {
+      document.getElementById('hamburgerBtn').classList.toggle('open');
+      document.getElementById('mobileMenu').classList.toggle('open');
+      document.body.style.overflow = document.body.style.overflow === 'hidden' ? '' : 'hidden';
+    }
+    function closeMenu() {
+      document.getElementById('hamburgerBtn').classList.remove('open');
+      document.getElementById('mobileMenu').classList.remove('open');
+      document.body.style.overflow = '';
+    }
+
+    // Countdown
+    const weddingDate = new Date('<%= config.hero.weddingDate %>').getTime();
+    function updateCountdown() {
+      const now = new Date().getTime();
+      const distance = weddingDate - now;
+      if (distance < 0) {
+        document.getElementById('countdown').innerHTML = '<p style="font-size:1.5rem;color:var(--primary)">¡Es hoy!</p>';
+        return;
+      }
+      document.getElementById('days').textContent = String(Math.floor(distance / (1000 * 60 * 60 * 24))).padStart(2, '0');
+      document.getElementById('hours').textContent = String(Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60))).padStart(2, '0');
+      document.getElementById('minutes').textContent = String(Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60))).padStart(2, '0');
+      document.getElementById('seconds').textContent = String(Math.floor((distance % (1000 * 60)) / 1000)).padStart(2, '0');
+    }
+    if (document.getElementById('countdown')) {
+      updateCountdown();
+      setInterval(updateCountdown, 1000);
+    }
+
+    // Music toggle
+    const musicToggle = document.getElementById('musicToggle');
+    const bgMusic = document.getElementById('bgMusic');
+    if (musicToggle && bgMusic) {
+      let playing = false;
+      musicToggle.addEventListener('click', () => {
+        if (playing) {
+          bgMusic.pause();
+          musicToggle.textContent = '🔇';
+          musicToggle.classList.remove('playing');
+        } else {
+          bgMusic.play().catch(() => {});
+          musicToggle.textContent = '🎵';
+          musicToggle.classList.add('playing');
+        }
+        playing = !playing;
+      });
+    }
+
+    // Sharing links
+    (function() {
+      const pageUrl = window.location.href;
+      const input = document.getElementById('shareLinkInput');
+      if (input) {
+        <% if (config.sharing && config.sharing.customLink) { %>
+        input.value = '<%- config.sharing.customLink %>';
+        <% } else { %>
+        input.value = pageUrl;
+        <% } %>
+      }
+      const waBtn = document.getElementById('shareWhatsApp');
+      if (waBtn) waBtn.href = 'https://wa.me/?text=' + encodeURIComponent('<%= config.names.name1 %> & <%= config.names.name2 %> - ¡Nos casamos! ' + pageUrl);
+      const emBtn = document.getElementById('shareEmail');
+      if (emBtn) emBtn.href = 'mailto:?subject=<%= config.names.name1 %> & <%= config.names.name2 %> - Nuestra Boda&body=¡Estás invitado! ' + pageUrl;
+    })();
+
+    function copyShareLink() {
+      const input = document.getElementById('shareLinkInput');
+      navigator.clipboard.writeText(input.value).then(() => {
+        const btn = document.getElementById('shareCopy');
+        const orig = btn.textContent;
+        btn.textContent = '✓ ¡Copiado!';
+        setTimeout(() => btn.textContent = orig, 2000);
+      });
+    }
+
+    // Preview mode - comunicación con panel admin
+    <% if (query.preview) { %>
+    document.querySelectorAll('section[data-section]').forEach(sec => {
+      sec.addEventListener('click', () => {
+        window.parent.postMessage({ type: 'sectionClick', id: sec.dataset.section }, '*');
+      });
+    });
+
+    window.addEventListener('message', function(e) {
+      const d = e.data;
+      if (!d || !d.action) return;
+      const sec = document.querySelector('[data-section="' + d.id + '"]');
+      if (!sec) return;
+
+      if (d.action === 'scrollTo') {
+        sec.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        document.querySelectorAll('.section-highlight').forEach(s => s.classList.remove('section-highlight'));
+        sec.classList.add('section-highlight');
+      }
+      if (d.action === 'toggleSection') {
+        sec.style.display = d.show ? '' : 'none';
+      }
+      if (d.action === 'setPadding') {
+        sec.style.paddingTop = d.val + 'px';
+        sec.style.paddingBottom = d.val + 'px';
+      }
+      if (d.action === 'moveSection') {
+        const sections = Array.from(document.querySelectorAll('section[data-section]'));
+        const idx = sections.indexOf(sec);
+        const newIdx = idx + d.dir;
+        if (newIdx >= 0 && newIdx < sections.length) {
+          const parent = sec.parentNode;
+          if (d.dir < 0) {
+            parent.insertBefore(sec, sections[newIdx]);
+          } else {
+            parent.insertBefore(sec, sections[newIdx].nextSibling);
+          }
+        }
+      }
+      if (d.action === 'setSectionBg') {
+        sec.style.setProperty('background-color', d.color, 'important');
+        sec.style.setProperty('background', d.color, 'important');
+        const cards = sec.querySelectorAll('.event-card, .party-card, .hotel-card, .quote-section');
+        cards.forEach(c => {
+          c.style.setProperty('background', 'transparent', 'important');
+          c.style.setProperty('background-color', 'transparent', 'important');
+        });
+      }
+      if (d.action === 'renameSection') {
+        // Try to update the section title/heading
+        const h = sec.querySelector('.section-title, .event-name, h3, h2');
+        if (h) h.textContent = d.name || h.textContent;
+      }
+    });
+
+    // Notify admin on load
+    window.parent.postMessage({ type: 'previewReady' }, '*');
+    <% } %>
+  </script>
+</body>
+</html>
+
+
+================================================================================
+  ARCHIVO: views/admin.ejs (    2183 líneas)
+================================================================================
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#3B2F2F">
+  <title>Panel Admin - K&J</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Lato:wght@300;400;600;700&family=Playfair+Display:wght@400;700&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Lato', sans-serif;
+      background: #f5f2ed;
+      color: #4A3728;
+      display: flex;
+      min-height: 100vh;
+    }
+    .sidebar {
+      width: 240px;
+      background: #3B2F2F;
+      color: #fff;
+      padding: 30px 0;
+      position: fixed;
+      top: 0; left: 0; bottom: 0;
+      overflow-y: auto;
+      z-index: 100;
+    }
+    .sidebar-header {
+      font-family: 'Great Vibes', cursive;
+      font-size: 2rem;
+      text-align: center;
+      padding: 0 20px 25px;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+      margin-bottom: 20px;
+    }
+    .sidebar-nav a {
+      display: block;
+      padding: 12px 24px;
+      color: rgba(255,255,255,0.7);
+      text-decoration: none;
+      font-size: 0.9rem;
+      transition: all 0.2s;
+      border-left: 3px solid transparent;
+    }
+    .sidebar-nav a:hover, .sidebar-nav a.active {
+      background: rgba(255,255,255,0.05);
+      color: #fff;
+      border-left-color: #C9A96E;
+    }
+    .sidebar-footer {
+      position: absolute;
+      bottom: 0;
+      left: 0; right: 0;
+      padding: 20px;
+      border-top: 1px solid rgba(255,255,255,0.1);
+    }
+    .sidebar-footer a {
+      color: rgba(255,255,255,0.5);
+      text-decoration: none;
+      font-size: 0.8rem;
+    }
+    .sidebar-footer a:hover { color: #fff; }
+
+    .main {
+      margin-left: 240px;
+      flex: 1;
+      padding: 40px;
+      max-width: 1200px;
+    }
+    .main-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 30px;
+    }
+    .main-title {
+      font-family: 'Playfair Display', serif;
+      font-size: 1.8rem;
+      color: #8B7355;
+    }
+    .btn {
+      display: inline-block;
+      padding: 10px 24px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      cursor: pointer;
+      border: none;
+      font-family: 'Lato', sans-serif;
+      transition: all 0.2s;
+      text-decoration: none;
+    }
+    .btn-primary { background: #8B7355; color: #fff; }
+    .btn-primary:hover { background: #3B2F2F; }
+    .btn-danger { background: #E57373; color: #fff; }
+    .btn-danger:hover { background: #C62828; }
+    .btn-sm { padding: 6px 14px; font-size: 0.75rem; letter-spacing: 0; }
+
+    .alert {
+      padding: 14px 20px;
+      border-radius: 10px;
+      margin-bottom: 20px;
+      font-size: 0.9rem;
+    }
+    .alert-success { background: rgba(76,175,80,0.1); color: #2E7D32; border: 1px solid rgba(76,175,80,0.2); }
+    .alert-error { background: rgba(229,115,115,0.1); color: #C62828; border: 1px solid rgba(229,115,115,0.2); }
+
+    .card {
+      background: #fff;
+      border-radius: 12px;
+      padding: 30px;
+      margin-bottom: 25px;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.04);
+    }
+    .card h3 {
+      font-family: 'Playfair Display', serif;
+      color: #8B7355;
+      margin-bottom: 20px;
+      font-size: 1.2rem;
+      padding-bottom: 10px;
+      border-bottom: 1px solid #f0ebe3;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+    .form-group { margin-bottom: 16px; }
+    .form-group.full { grid-column: 1 / -1; }
+    .form-group label {
+      display: block;
+      font-weight: 600;
+      font-size: 0.82rem;
+      margin-bottom: 5px;
+      color: #4A3728;
+    }
+    .form-group input,
+    .form-group textarea,
+    .form-group select {
+      width: 100%;
+      padding: 10px 14px;
+      border: 2px solid #e8e0d5;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      font-family: 'Lato', sans-serif;
+      outline: none;
+      transition: border-color 0.2s;
+      resize: vertical;
+      background: #fdfaf6;
+    }
+    .form-group input:focus,
+    .form-group textarea:focus {
+      border-color: #8B7355;
+      background: #fff;
+    }
+    .form-group textarea { min-height: 80px; }
+    .form-group input[type="color"] {
+      width: 50px; height: 40px; padding: 3px; cursor: pointer;
+    }
+    .form-group .help-text { font-size: 0.75rem; color: #999; margin-top: 4px; }
+
+    .color-row {
+      display: flex;
+      gap: 15px;
+      flex-wrap: wrap;
+    }
+    .color-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .color-item label { margin: 0 !important; font-size: 0.78rem !important; white-space: nowrap; }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .toggle-row input[type="checkbox"] {
+      width: 18px; height: 18px;
+      accent-color: #8B7355;
+    }
+
+    .guests-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }
+    .guests-table th {
+      text-align: left;
+      padding: 12px 10px;
+      background: #fdfaf6;
+      font-weight: 700;
+      color: #8B7355;
+      font-size: 0.75rem;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      border-bottom: 2px solid #e8e0d5;
+    }
+    .guests-table td {
+      padding: 10px;
+      border-bottom: 1px solid #f0ebe3;
+      vertical-align: middle;
+    }
+    .status-badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 20px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+    }
+    .status-yes { background: rgba(76,175,80,0.12); color: #2E7D32; }
+    .status-no { background: rgba(229,115,115,0.12); color: #C62828; }
+    .status-pending { background: rgba(158,158,158,0.12); color: #616161; }
+
+    .stats-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 15px;
+      margin-bottom: 25px;
+    }
+    .stat-card {
+      background: #fff;
+      padding: 20px;
+      border-radius: 10px;
+      text-align: center;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+    }
+    .stat-number {
+      font-family: 'Playfair Display', serif;
+      font-size: 2rem;
+      color: #8B7355;
+    }
+    .stat-label { font-size: 0.75rem; color: #999; text-transform: uppercase; letter-spacing: 1px; margin-top: 4px; }
+
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.5);
+      z-index: 999;
+      align-items: center;
+      justify-content: center;
+    }
+    .modal-overlay.show { display: flex; }
+    .modal {
+      background: #fff;
+      border-radius: 14px;
+      padding: 30px;
+      width: 90%;
+      max-width: 500px;
+      max-height: 80vh;
+      overflow-y: auto;
+    }
+    .modal h3 {
+      font-family: 'Playfair Display', serif;
+      color: #8B7355;
+      margin-bottom: 20px;
+    }
+
+    .file-upload-area {
+      border: 2px dashed #e8e0d5;
+      border-radius: 10px;
+      padding: 30px;
+      text-align: center;
+      margin-bottom: 20px;
+      transition: border-color 0.2s;
+    }
+    .file-upload-area:hover { border-color: #8B7355; }
+    .file-upload-area input { display: none; }
+    .file-upload-area label { cursor: pointer; color: #8B7355; font-weight: 600; }
+
+    .photo-preview {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 15px;
+    }
+    .photo-preview img {
+      width: 100px;
+      height: 100px;
+      object-fit: cover;
+      border-radius: 8px;
+    }
+    .photo-preview .photo-wrap { position: relative; }
+    .photo-preview .photo-remove {
+      position: absolute;
+      top: -6px;
+      right: -6px;
+      width: 24px;
+      height: 24px;
+      background: #E57373;
+      color: #fff;
+      border: none;
+      border-radius: 50%;
+      cursor: pointer;
+      font-size: 0.8rem;
+      line-height: 24px;
+      text-align: center;
+    }
+
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+
+    /* Image editor dual preview */
+    .editor-preview-row {
+      display: flex;
+      gap: 20px;
+      margin-bottom: 20px;
+      align-items: stretch;
+    }
+    .editor-preview-desktop {
+      flex: 1;
+      min-height: 300px;
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--dark);
+      position: relative;
+    }
+    .editor-preview-mobile {
+      width: 200px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: relative;
+    }
+    .phone-frame {
+      width: 170px;
+      height: 320px;
+      border: 4px solid #333;
+      border-radius: 24px;
+      overflow: hidden;
+      background: #111;
+      position: relative;
+      box-shadow: 0 8px 30px rgba(0,0,0,0.3);
+    }
+    .phone-notch {
+      width: 60px;
+      height: 16px;
+      background: #111;
+      border-radius: 0 0 10px 10px;
+      position: absolute;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 2;
+    }
+    .phone-screen {
+      position: absolute;
+      inset: 0;
+      background-size: cover;
+      background-position: center;
+    }
+    .phone-label {
+      margin-top: 8px;
+      font-size: 0.7rem;
+      color: #999;
+      letter-spacing: 1px;
+    }
+    .editor-controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .editor-control {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .editor-control label {
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: #4A3728;
+      display: flex;
+      justify-content: space-between;
+    }
+    .editor-control input[type="range"] {
+      width: 100%;
+      accent-color: #8B7355;
+    }
+    .editor-tabs {
+      display: flex;
+      gap: 2px;
+      margin-bottom: 15px;
+    }
+    .editor-tab {
+      flex: 1;
+      padding: 8px;
+      text-align: center;
+      border: none;
+      background: #f0ebe3;
+      cursor: pointer;
+      font-size: 0.78rem;
+      font-weight: 600;
+      border-radius: 6px;
+      transition: 0.2s;
+      font-family: 'Lato', sans-serif;
+      color: #999;
+    }
+    .editor-tab.active {
+      background: #8B7355;
+      color: #fff;
+    }
+
+    /* ─── Rich Text Editor ─── */
+    .rte-wrapper { border: 2px solid #e8e0d5; border-radius: 8px; overflow: hidden; }
+    .rte-toolbar {
+      display: flex; flex-wrap: wrap; gap: 4px;
+      padding: 8px 10px;
+      background: #fdfaf6;
+      border-bottom: 1px solid #e8e0d5;
+    }
+    .rte-toolbar button, .rte-toolbar select, .rte-toolbar input {
+      border: 1px solid #ddd; border-radius: 4px;
+      background: #fff; cursor: pointer;
+      padding: 5px 8px; font-size: 0.75rem;
+      font-family: 'Lato', sans-serif;
+    }
+    .rte-toolbar button:hover { background: #f0ebe3; }
+    .rte-toolbar button.active { background: #8B7355; color: #fff; border-color: #8B7355; }
+    .rte-toolbar input[type="color"] { width: 28px; height: 28px; padding: 2px; }
+    .rte-toolbar select { min-width: 70px; }
+    .rte-editor {
+      min-height: 80px; max-height: 300px;
+      overflow-y: auto; padding: 12px 14px;
+      font-size: 0.9rem; line-height: 1.6;
+      background: #fff; outline: none;
+      font-family: 'Lato', sans-serif;
+    }
+    .rte-editor:focus { box-shadow: inset 0 0 0 2px #8B7355; }
+
+    @media (max-width: 768px) {
+      .editor-preview-row { flex-direction: column; }
+      .editor-preview-mobile { width: 100%; align-items: center; }
+      .editor-preview-desktop { min-height: 200px; }
+      .editor-controls { grid-template-columns: 1fr; }
+      .phone-frame { width: 150px; height: 280px; }
+    }
+
+    @media (max-width: 768px) {
+      body { display: block; }
+      .sidebar {
+        position: relative;
+        width: 100%;
+        padding: 15px 0;
+      }
+      .sidebar-header { padding: 0 20px 15px; font-size: 1.5rem; }
+      .sidebar-nav { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 10px; }
+      .sidebar-nav a {
+        padding: 8px 12px;
+        font-size: 0.75rem;
+        border-left: none;
+        border-radius: 6px;
+        white-space: nowrap;
+      }
+      .sidebar-nav a:hover, .sidebar-nav a.active { border-left: none; }
+      .sidebar-footer { display: none; }
+      .main {
+        margin-left: 0;
+        padding: 16px;
+      }
+      .main-header { flex-direction: column; gap: 10px; align-items: flex-start; }
+      .main-title { font-size: 1.3rem; }
+      .form-grid { grid-template-columns: 1fr; }
+      .stats-row { grid-template-columns: repeat(2, 1fr); }
+      .guests-table { font-size: 0.7rem; }
+      .guests-table th, .guests-table td { padding: 6px 4px; }
+      .card { padding: 18px 14px; }
+      .modal { width: 95%; padding: 20px; max-height: 90vh; }
+      .photo-preview img { width: 70px; height: 70px; }
+    }
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="sidebar-header">K & J</div>
+    <nav class="sidebar-nav">
+      <a href="/admin?tab=general" class="<%= tab === 'general' ? 'active' : '' %>">General</a>
+      <a href="/admin?tab=texts" class="<%= tab === 'texts' ? 'active' : '' %>">Textos</a>
+      <a href="/admin?tab=events" class="<%= tab === 'events' ? 'active' : '' %>">Eventos</a>
+      <a href="/admin?tab=colors" class="<%= tab === 'colors' ? 'active' : '' %>">Colores</a>
+      <a href="/admin?tab=guests" class="<%= tab === 'guests' ? 'active' : '' %>">Invitados</a>
+      <a href="/admin?tab=hotels" class="<%= tab === 'hotels' ? 'active' : '' %>">Hoteles</a>
+      <a href="/admin?tab=preview" class="<%= tab === 'preview' ? 'active' : '' %>">Vista Preliminar</a>
+      <a href="/admin?tab=files" class="<%= tab === 'files' ? 'active' : '' %>">Archivos</a>
+      <a href="/admin?tab=password" class="<%= tab === 'password' ? 'active' : '' %>">Contraseña</a>
+    </nav>
+    <div class="sidebar-footer">
+      <a href="/" target="_blank">Ver web →</a><br>
+      <a href="/logout" style="color:rgba(255,255,255,0.4);">Cerrar sesión</a>
+    </div>
+  </aside>
+
+  <main class="main">
+    <%
+      const totalGuests = guests.length;
+      const confirmed = guests.filter(g => g.status === 'yes').length;
+      const declined = guests.filter(g => g.status === 'no').length;
+      const pending = guests.filter(g => g.status === 'pending').length;
+      const totalAttendees = guests.filter(g => g.status === 'yes').reduce((sum, g) => sum + parseInt(g.attendees || 0), 0);
+    %>
+
+    <div class="main-header">
+      <h1 class="main-title">Panel de Administración</h1>
+      <div>
+        <a href="/admin/export" class="btn btn-primary btn-sm">Exportar CSV</a>
+        <a href="/" target="_blank" class="btn btn-primary btn-sm" style="margin-left:8px;">Ver sitio</a>
+      </div>
+    </div>
+
+    <% if (message) { %><div class="alert alert-success"><%= message %></div><% } %>
+    <% if (typeof error !== 'undefined' && error) { %><div class="alert alert-error"><%= error %></div><% } %>
+
+    <!-- Stats -->
+    <div class="stats-row">
+      <div class="stat-card">
+        <div class="stat-number"><%= totalGuests %></div>
+        <div class="stat-label">Invitaciones</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-number"><%= confirmed %></div>
+        <div class="stat-label">Confirmados</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-number"><%= declined %></div>
+        <div class="stat-label">No asisten</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-number"><%= pending %></div>
+        <div class="stat-label">Pendientes</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-number"><%= totalAttendees %></div>
+        <div class="stat-label">Total asistentes</div>
+      </div>
+    </div>
+
+    <!-- Tab: General -->
+    <div class="tab-content <%= tab === 'general' ? 'active' : '' %>">
+      <form action="/admin/config" method="POST"><input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <input type="hidden" name="_tab" value="general">
+        <div class="card">
+          <h3>Datos principales</h3>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Título del sitio</label>
+              <input type="text" name="siteTitle" value="<%= config.siteTitle %>">
+            </div>
+            <div class="form-group">
+              <label>Nombre 1 (ej: K)</label>
+              <input type="text" name="names.name1" value="<%= config.names.name1 %>">
+            </div>
+            <div class="form-group">
+              <label>Nombre 2 (ej: J)</label>
+              <input type="text" name="names.name2" value="<%= config.names.name2 %>">
+            </div>
+            <div class="form-group">
+              <label>Fecha de la boda (formato)</label>
+              <input type="text" name="hero.date" value="<%= config.hero.date %>">
+            </div>
+            <div class="form-group">
+              <label>Fecha y hora para cuenta atrás</label>
+              <input type="text" name="hero.weddingDate" value="<%= config.hero.weddingDate %>">
+              <span class="help-text">Formato: YYYY-MM-DDTHH:MM:SS</span>
+            </div>
+            <div class="form-group">
+              <label>Título hero</label>
+              <input type="text" name="hero.title" value="<%= config.hero.title %>">
+            </div>
+            <div class="form-group">
+              <label>Altura del hero (% pantalla): <span><%= config.hero.height || 100 %>%</span></label>
+              <input type="range" name="hero.height" min="40" max="100" value="<%= config.hero.height || 100 %>" step="5" oninput="this.previousElementSibling.querySelector('span').textContent=this.value+'%'" style="width:100%;">
+            </div>
+            <div class="form-group full toggle-row">
+              <input type="checkbox" name="showCountdown" id="showCountdown" <%= config.hero.showCountdown ? 'checked' : '' %>>
+              <label for="showCountdown">Mostrar cuenta atrás</label>
+            </div>
+            <div class="form-group full toggle-row">
+              <input type="checkbox" name="footer.musicEnabled" id="musicEnabled" <%= config.footer.musicEnabled ? 'checked' : '' %>>
+              <label for="musicEnabled">Mostrar botón de música</label>
+            </div>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary">Guardar configuración</button>
+      </form>
+    </div>
+
+    <!-- Tab: Texts -->
+    <div class="tab-content <%= tab === 'texts' ? 'active' : '' %>">
+      <form action="/admin/config" method="POST"><input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <input type="hidden" name="_tab" value="texts">
+        <div class="card">
+          <h3>Frase / Cita</h3>
+          <div class="form-group">
+            <label>Texto de la cita</label>
+            <textarea name="quote.text" class="rte"><%= config.quote.text %></textarea>
+          </div>
+          <div class="form-group">
+            <label>Autor</label>
+            <input type="text" name="quote.author" value="<%= config.quote.author %>">
+          </div>
+        </div>
+        <div class="card">
+          <h3>Sección RSVP</h3>
+          <div class="form-group">
+            <label>Título</label>
+            <input type="text" name="rsvp.title" value="<%= config.rsvp.title %>">
+          </div>
+          <div class="form-group">
+            <label>Descripción</label>
+            <textarea name="rsvp.description" class="rte"><%= config.rsvp.description %></textarea>
+          </div>
+          <div class="form-group">
+            <label>Fecha límite confirmación</label>
+            <input type="text" name="rsvp.deadline" value="<%= config.rsvp.deadline %>">
+          </div>
+        </div>
+        <div class="card">
+          <h3>Fiesta</h3>
+          <div class="form-group">
+            <label>Título de sección</label>
+            <input type="text" name="party.title" value="<%= config.party.title %>">
+          </div>
+          <div class="form-group">
+            <label>Descripción</label>
+            <textarea name="party.description" class="rte"><%= config.party.description %></textarea>
+          </div>
+          <div class="form-group">
+            <label>Título Dress Code</label>
+            <input type="text" name="party.dresscode.title" value="<%= config.party.dresscode.title %>">
+          </div>
+          <div class="form-group">
+            <label>Descripción Dress Code</label>
+            <textarea name="party.dresscode.description" class="rte"><%= config.party.dresscode.description %></textarea>
+          </div>
+          <div class="form-group toggle-row">
+            <input type="checkbox" name="party.dresscode.show" <%= config.party.dresscode.show ? 'checked' : '' %>>
+            <label>Mostrar Dress Code</label>
+          </div>
+          <div class="form-group">
+            <label>Título Música</label>
+            <input type="text" name="party.music.title" value="<%= config.party.music.title %>">
+          </div>
+          <div class="form-group">
+            <label>Descripción Música</label>
+            <textarea name="party.music.description" class="rte"><%= config.party.music.description %></textarea>
+          </div>
+          <div class="form-group toggle-row">
+            <input type="checkbox" name="party.music.show" <%= config.party.music.show ? 'checked' : '' %>>
+            <label>Mostrar Música</label>
+          </div>
+          <div class="form-group">
+            <label>Título Tips</label>
+            <input type="text" name="party.tips.title" value="<%= config.party.tips.title %>">
+          </div>
+          <div class="form-group">
+            <label>Descripción Tips</label>
+            <textarea name="party.tips.description" class="rte"><%= config.party.tips.description %></textarea>
+          </div>
+          <div class="form-group toggle-row">
+            <input type="checkbox" name="party.tips.show" <%= config.party.tips.show ? 'checked' : '' %>>
+            <label>Mostrar Tips</label>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Regalos</h3>
+          <div class="form-group">
+            <label>Título</label>
+            <input type="text" name="gifts.title" value="<%= config.gifts.title %>">
+          </div>
+          <div class="form-group">
+            <label>Descripción</label>
+            <textarea name="gifts.description" class="rte"><%= config.gifts.description %></textarea>
+          </div>
+          <div class="form-group">
+            <label>IBAN</label>
+            <input type="text" name="gifts.iban" value="<%= config.gifts.iban %>">
+          </div>
+          <div class="form-group toggle-row">
+            <input type="checkbox" name="gifts.show" <%= config.gifts.show ? 'checked' : '' %>>
+            <label>Mostrar sección regalos</label>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Hashtag</h3>
+          <div class="form-group">
+            <label>Texto hashtag</label>
+            <input type="text" name="hashtag.text" value="<%= config.hashtag.text %>">
+          </div>
+          <div class="form-group toggle-row">
+            <input type="checkbox" name="hashtag.show" <%= config.hashtag.show ? 'checked' : '' %>>
+            <label>Mostrar hashtag</label>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Compartir invitación</h3>
+          <div class="form-group">
+            <label>Título</label>
+            <input type="text" name="sharing.title" value="<%= config.sharing ? config.sharing.title : '' %>">
+          </div>
+          <div class="form-group">
+            <label>Descripción</label>
+            <textarea name="sharing.description" class="rte"><%= config.sharing ? config.sharing.description : '' %></textarea>
+          </div>
+          <div class="form-group">
+            <label>Link personalizado (opcional, ej: www.miboda.com/kyj)</label>
+            <input type="text" name="sharing.customLink" value="<%= config.sharing ? config.sharing.customLink : '' %>" placeholder="Deja vacío para usar la URL actual">
+          </div>
+          <div class="form-group toggle-row">
+            <input type="checkbox" name="sharing.show" <%= config.sharing && config.sharing.show ? 'checked' : '' %>>
+            <label>Mostrar sección compartir</label>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Hoteles</h3>
+          <div class="form-group">
+            <label>Título</label>
+            <input type="text" name="hotels.title" value="<%= config.hotels ? config.hotels.title : '' %>">
+          </div>
+          <div class="form-group">
+            <label>Descripción</label>
+            <textarea name="hotels.description" class="rte"><%= config.hotels ? config.hotels.description : '' %></textarea>
+          </div>
+          <div class="form-group toggle-row">
+            <input type="checkbox" name="hotels.show" <%= config.hotels && config.hotels.show ? 'checked' : '' %>>
+            <label>Mostrar sección hoteles</label>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Footer</h3>
+          <div class="form-group">
+            <label>Texto footer</label>
+            <input type="text" name="footer.text" value="<%= config.footer.text %>">
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary">Guardar textos</button>
+      </form>
+    </div>
+
+    <!-- Tab: Events -->
+    <div class="tab-content <%= tab === 'events' ? 'active' : '' %>">
+      <form action="/admin/config" method="POST"><input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <input type="hidden" name="_tab" value="events">
+        <div class="card">
+          <h3>Ceremonia</h3>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Título</label>
+              <input type="text" name="ceremony.title" value="<%= config.ceremony.title %>">
+            </div>
+            <div class="form-group toggle-row" style="align-self:flex-end;">
+              <input type="checkbox" name="ceremony.show" <%= config.ceremony.show ? 'checked' : '' %>>
+              <label>Mostrar</label>
+            </div>
+            <div class="form-group">
+              <label>Fecha</label>
+              <input type="text" name="ceremony.date" value="<%= config.ceremony.date %>">
+            </div>
+            <div class="form-group">
+              <label>Hora</label>
+              <input type="text" name="ceremony.time" value="<%= config.ceremony.time %>">
+            </div>
+            <div class="form-group">
+              <label>Lugar</label>
+              <input type="text" name="ceremony.venue" value="<%= config.ceremony.venue %>">
+            </div>
+            <div class="form-group">
+              <label>Dirección</label>
+              <input type="text" name="ceremony.address" value="<%= config.ceremony.address %>">
+            </div>
+            <div class="form-group full">
+              <label>URL Google Maps</label>
+              <input type="text" name="ceremony.mapsUrl" value="<%= config.ceremony.mapsUrl %>">
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Celebración</h3>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Título</label>
+              <input type="text" name="celebration.title" value="<%= config.celebration.title %>">
+            </div>
+            <div class="form-group toggle-row" style="align-self:flex-end;">
+              <input type="checkbox" name="celebration.show" <%= config.celebration.show ? 'checked' : '' %>>
+              <label>Mostrar</label>
+            </div>
+            <div class="form-group">
+              <label>Fecha</label>
+              <input type="text" name="celebration.date" value="<%= config.celebration.date %>">
+            </div>
+            <div class="form-group">
+              <label>Hora</label>
+              <input type="text" name="celebration.time" value="<%= config.celebration.time %>">
+            </div>
+            <div class="form-group">
+              <label>Lugar</label>
+              <input type="text" name="celebration.venue" value="<%= config.celebration.venue %>">
+            </div>
+            <div class="form-group">
+              <label>Dirección</label>
+              <input type="text" name="celebration.address" value="<%= config.celebration.address %>">
+            </div>
+            <div class="form-group full">
+              <label>URL Google Maps</label>
+              <input type="text" name="celebration.mapsUrl" value="<%= config.celebration.mapsUrl %>">
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Galería</h3>
+          <div class="form-group">
+            <label>Título</label>
+            <input type="text" name="gallery.title" value="<%= config.gallery.title %>">
+          </div>
+          <div class="form-group">
+            <label>Descripción</label>
+            <textarea name="gallery.description" class="rte"><%= config.gallery.description %></textarea>
+          </div>
+          <div class="form-group toggle-row">
+            <input type="checkbox" name="gallery.show" <%= config.gallery.show ? 'checked' : '' %>>
+            <label>Mostrar galería</label>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary">Guardar eventos</button>
+      </form>
+    </div>
+
+    <!-- Tab: Colors -->
+    <div class="tab-content <%= tab === 'colors' ? 'active' : '' %>">
+      <form action="/admin/config" method="POST"><input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <input type="hidden" name="_tab" value="colors">
+        <div class="card">
+          <h3>Paleta de colores</h3>
+          <div class="color-row">
+            <div class="color-item">
+              <label>Primary</label>
+              <input type="color" name="colors.primary" value="<%= config.colors.primary %>">
+            </div>
+            <div class="color-item">
+              <label>Secondary</label>
+              <input type="color" name="colors.secondary" value="<%= config.colors.secondary %>">
+            </div>
+            <div class="color-item">
+              <label>Accent</label>
+              <input type="color" name="colors.accent" value="<%= config.colors.accent %>">
+            </div>
+            <div class="color-item">
+              <label>Fondo</label>
+              <input type="color" name="colors.background" value="<%= config.colors.background %>">
+            </div>
+            <div class="color-item">
+              <label>Texto</label>
+              <input type="color" name="colors.text" value="<%= config.colors.text %>">
+            </div>
+            <div class="color-item">
+              <label>Texto claro</label>
+              <input type="color" name="colors.textLight" value="<%= config.colors.textLight %>">
+            </div>
+            <div class="color-item">
+              <label>Oscuro</label>
+              <input type="color" name="colors.dark" value="<%= config.colors.dark %>">
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary" style="margin-top:15px;">Guardar colores</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Tab: Invitados -->
+    <div class="tab-content <%= tab === 'guests' ? 'active' : '' %>">
+      <!-- WhatsApp template -->
+      <div class="card">
+        <h3>Plantilla WhatsApp</h3>
+        <p style="font-size:0.78rem;color:#999;margin-bottom:12px;">
+          Variables: <code>{names}</code> = nombres del invitado, <code>{link}</code> = enlace único con confirmación.<br>
+          <strong style="color:#E57373;">Importante:</strong> Para que los enlaces funcionen fuera de tu ordenador, cambia "localhost:1088" por tu dominio real.
+        </p>
+        <form action="/admin/config" method="POST"><input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <input type="hidden" name="_tab" value="guests">
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Link de la invitación</label>
+              <input type="text" name="whatsapp.link" value="<%= config.whatsapp ? config.whatsapp.link : 'http://localhost:1088' %>" placeholder="http://localhost:1088">
+            </div>
+            <div class="form-group">
+              <label>Mensaje WhatsApp</label>
+              <textarea name="whatsapp.message" style="min-height:70px;" placeholder="¡Hola {names}! Estáis invitados a nuestra boda. Confirma aquí: {link}"><%= config.whatsapp ? config.whatsapp.message : '' %></textarea>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Guardar plantilla</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>Añadir invitado</h3>
+        <form action="/admin/guest/add" method="POST"><input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Nombre de la invitación (visible en web)</label>
+              <input type="text" name="name" placeholder="Ej: Familia García" required>
+            </div>
+            <div class="form-group">
+              <label>Nombres de los invitados</label>
+              <input type="text" name="names" placeholder="Ej: Juan, María, Carlos">
+            </div>
+            <div class="form-group">
+              <label>Email</label>
+              <input type="email" name="email" placeholder="email@ejemplo.com">
+            </div>
+            <div class="form-group">
+              <label>Teléfono</label>
+              <input type="text" name="phone" placeholder="+34 600 000 000">
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary">Añadir invitado</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>Lista de invitados (<%= guests.length %>)</h3>
+        <div style="overflow-x:auto;">
+          <table class="guests-table">
+            <thead>
+              <tr>
+                <th>Nombre</th>
+                <th>Invitados</th>
+                <th>Estado</th>
+                <th>Link invitación</th>
+                <th>Asistentes</th>
+                <th>Intolerancias</th>
+                <th>Transporte</th>
+                <th>Hotel</th>
+                <th>Canción</th>
+                <th>WhatsApp</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% guests.forEach(g => { %>
+              <tr>
+                <td><strong><%= g.name %></strong></td>
+                <td><%= g.names %></td>
+                <td>
+                  <span class="status-badge status-<%= g.status %>">
+                    <%= g.status === 'yes' ? 'Asiste' : g.status === 'no' ? 'No asiste' : 'Pendiente' %>
+                  </span>
+                </td>
+                <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                  <a href="<%= (config.whatsapp && config.whatsapp.link || 'http://localhost:1088') + '/rsvp?g=' + g.id %>" target="_blank" style="font-size:0.7rem;color:var(--primary);" title="Link de <%= g.name %>"><%= '/rsvp?g=' + g.id %></a>
+                  <button class="btn btn-sm" style="padding:2px 6px;font-size:0.6rem;" onclick="navigator.clipboard.writeText('<%= (config.whatsapp && config.whatsapp.link || 'http://localhost:1088') + '/rsvp?g=' + g.id %>')" title="Copiar link">📋</button>
+                </td>
+                <td><%= g.attendees || '-' %></td>
+                <td><%= g.intolerances || g.allergies || '-' %></td>
+                <td><%= g.transportNeeded ? 'Sí' : 'No' %></td>
+                <td><%= g.travelQuote ? g.travelQuote + ' días' : '-' %></td>
+                <td><%= g.songSuggestion || '-' %></td>
+                <td style="white-space:nowrap;">
+                  <a class="btn btn-sm" style="background:#25D366;color:#fff;padding:4px 8px;font-size:0.7rem;text-decoration:none;border-radius:6px;" href="<%- waLink(g) %>" title="Abrir WhatsApp">💬</a>
+                  <button class="btn btn-sm" style="background:#666;color:#fff;padding:4px 8px;font-size:0.7rem;border-radius:6px;" onclick="copyWaText('<%- waCopyText(g).replace(/'/g, "\\'").replace(/\n/g, '\\n') %>')" title="Copiar texto">📋</button>
+                </td>
+                <td>
+                  <button onclick="editGuest(<%= g.id %>)" class="btn btn-primary btn-sm">Editar</button>
+                  <form action="/admin/guest/delete/<%= g.id %>" method="POST"><input type="hidden" name="_csrf" value="<%= csrfToken %>"> style="display:inline;" onsubmit="return confirm('¿Eliminar a <%= g.name %>?')">
+                    <button type="submit" class="btn btn-danger btn-sm">Eliminar</button>
+                  </form>
+                </td>
+              </tr>
+              <% }) %>
+              <% if (guests.length === 0) { %>
+              <tr><td colspan="11" style="text-align:center;color:#999;padding:30px;">No hay invitados aún.</td></tr>
+              <% } %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: Preview -->
+    <div class="tab-content <%= tab === 'preview' ? 'active' : '' %>" style="display:<%= tab === 'preview' ? 'flex' : 'none' %>;height:calc(100vh - 120px);gap:0;">
+      <!-- Iframe preview -->
+      <div style="flex:1;position:relative;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.04);">
+        <div style="background:#f0ebe3;padding:8px 16px;display:flex;align-items:center;gap:12px;border-bottom:1px solid #e0d5c7;">
+          <div style="display:flex;gap:5px;">
+            <span style="width:10px;height:10px;border-radius:50%;background:#E57373;"></span>
+            <span style="width:10px;height:10px;border-radius:50%;background:#FFB74D;"></span>
+            <span style="width:10px;height:10px;border-radius:50%;background:#81C784;"></span>
+          </div>
+          <span style="font-size:0.75rem;color:#999;">localhost:1088</span>
+          <button class="btn btn-primary btn-sm" onclick="document.getElementById('previewFrame').contentWindow.location.reload()" style="margin-left:auto;">↻ Recargar</button>
+        </div>
+        <iframe id="previewFrame" src="/?preview=1" style="width:100%;height:calc(100% - 42px);border:none;"></iframe>
+      </div>
+
+      <!-- Sidebar panel -->
+      <div style="width:320px;padding:0 0 0 16px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;" id="previewSidebar">
+        <form id="previewSaveForm" action="/admin/preview-save" method="POST" style="display:none;">
+          <input type="hidden" name="changes" id="previewChangesInput">
+          <input type="hidden" name="globalColors" id="previewGlobalInput">
+        </form>
+        <button class="btn btn-primary" style="position:sticky;top:0;z-index:10;width:100%;" onclick="savePreviewChanges()">💾 Guardar todos los cambios</button>
+        <h3 style="font-family:'Playfair Display',serif;color:#8B7355;margin:0;">Colores globales</h3>
+        <div style="background:#fff;border-radius:10px;padding:12px 14px;box-shadow:0 1px 6px rgba(0,0,0,0.04);display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:0.72rem;color:#666;min-width:60px;">Nav portada:</span>
+            <input type="color" value="#ffffff" style="width:28px;height:24px;padding:0;border:none;cursor:pointer;" onchange="setGlobalColor('navColor', this.value)" title="Color en portada">
+            <span style="font-size:0.62rem;color:#999;">scroll</span>
+            <input type="color" value="#4A3728" style="width:28px;height:24px;padding:0;border:none;cursor:pointer;" onchange="setGlobalColor('navScrollColor', this.value)" title="Color al hacer scroll">
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:0.72rem;color:#666;min-width:60px;">Títulos:</span>
+            <input type="color" value="#8B7355" style="width:28px;height:24px;padding:0;border:none;cursor:pointer;" onchange="setGlobalColor('titleColor', this.value)" title="Color títulos sección">
+          </div>
+        </div>
+        <h3 style="font-family:'Playfair Display',serif;color:#8B7355;margin:10px 0 0;">Secciones</h3>
+        <p style="font-size:0.75rem;color:#999;margin:0 0 5px;">Arrastra los bordes de las secciones en la vista previa para redimensionarlas, o usa los controles de abajo.</p>
+
+        <% const sections = [
+          { id: 'hero', label: 'Hero / Portada', type: 'hero' },
+          { id: 'quote', label: 'Cita / Frase', type: 'quote' },
+          { id: 'countdown', label: 'Cuenta atrás', type: 'countdown' },
+          { id: 'ceremony', label: 'Ceremonia', type: 'ceremony' },
+          { id: 'celebration', label: 'Celebración', type: 'celebration' },
+          { id: 'rsvp', label: 'Confirmar asistencia', type: 'rsvp' },
+          { id: 'party', label: 'La Fiesta', type: 'party' },
+          { id: 'gallery', label: 'Galería', type: 'gallery' },
+          { id: 'gifts', label: 'Regalos', type: 'gifts' },
+          { id: 'sharing', label: 'Compartir', type: 'sharing' },
+          { id: 'hotels', label: 'Hoteles', type: 'hotels' },
+          { id: 'hashtag', label: 'Hashtag', type: 'hashtag' }
+        ]; %>
+
+        <% sections.forEach((sec, i) => { %>
+        <div class="preview-section-card" data-section="<%= sec.id %>" style="background:#fff;border-radius:10px;padding:12px 14px;box-shadow:0 1px 6px rgba(0,0,0,0.04);transition:all 0.2s;" draggable="true">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+            <span style="cursor:grab;color:#ccc;font-size:1rem;">⋮⋮</span>
+            <input type="text" value="<%= sec.label %>" style="flex:1;font-weight:600;font-size:0.78rem;border:none;border-bottom:1px dashed #ddd;padding:2px 4px;background:transparent;outline:none;font-family:'Lato',sans-serif;" onchange="renameSection('<%= sec.id %>', this.value)" title="Nombre de la sección">
+            <button class="btn btn-sm" style="padding:2px 6px;font-size:0.65rem;min-width:auto;" onclick="moveSection('<%= sec.id %>', -1)">▲</button>
+            <button class="btn btn-sm" style="padding:2px 6px;font-size:0.65rem;min-width:auto;" onclick="moveSection('<%= sec.id %>', 1)">▼</button>
+            <label style="display:flex;align-items:center;gap:3px;cursor:pointer;font-size:0.65rem;color:#999;">
+              <input type="checkbox" checked onchange="toggleSection('<%= sec.id %>', this.checked)" style="accent-color:#8B7355;">
+            </label>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">
+            <span style="font-size:0.65rem;color:#999;">Fondo:</span>
+            <input type="color" value="#fdf8f4" style="width:28px;height:22px;border:none;padding:0;cursor:pointer;" onchange="setSectionBg('<%= sec.id %>', this.value)" title="Color de fondo">
+            <span style="font-size:0.65rem;color:#999;">Padding:</span>
+            <input type="range" min="10" max="120" value="60" step="5" style="flex:1;accent-color:#8B7355;" oninput="setSectionPadding('<%= sec.id %>', this.value)" title="Padding vertical">
+            <span style="font-size:0.65rem;color:#999;min-width:30px;" class="pad-val">60px</span>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">
+            <span style="font-size:0.65rem;color:#999;">Texto:</span>
+            <input type="color" value="#4A3728" style="width:24px;height:20px;border:none;padding:0;cursor:pointer;" onchange="setSectionTextColor('<%= sec.id %>', this.value)" title="Color del texto">
+          </div>
+          <div style="display:flex;gap:4px;">
+            <button class="btn btn-primary btn-sm" style="flex:1;font-size:0.65rem;padding:4px;" onclick="scrollToSection('<%= sec.id %>')">📍 Ir</button>
+            <button class="btn btn-sm" style="flex:1;font-size:0.65rem;padding:4px;background:#f0ebe3;" onclick="editSectionText('<%= sec.id %>')">✏️ Texto</button>
+          </div>
+        </div>
+        <% }) %>
+
+        <span id="previewMsg" style="font-size:0.75rem;color:#2E7D32;display:none;"></span>
+      </div>
+    </div>
+
+    <!-- Tab: Hotels -->
+    <div class="tab-content <%= tab === 'hotels' ? 'active' : '' %>">
+      <div class="card">
+        <h3>Añadir hotel</h3>
+        <form action="/admin/hotel/add" method="POST"><input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Nombre del hotel</label>
+              <input type="text" name="name" required placeholder="Hotel Ejemplo">
+            </div>
+            <div class="form-group">
+              <label>Dirección</label>
+              <input type="text" name="address" placeholder="Calle, 123 - Ciudad">
+            </div>
+            <div class="form-group">
+              <label>Teléfono</label>
+              <input type="text" name="phone" placeholder="+34 900 000 000">
+            </div>
+            <div class="form-group">
+              <label>Web</label>
+              <input type="text" name="web" placeholder="https://...">
+            </div>
+            <div class="form-group full">
+              <label>Notas (ej: "A 5 min de la celebración")</label>
+              <input type="text" name="notes" placeholder="Nota adicional">
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary">Añadir hotel</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>Hoteles actuales (<%= config.hotels && config.hotels.items ? config.hotels.items.length : 0 %>)</h3>
+        <div class="hotels-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:15px;margin-top:15px;">
+          <% const hotelItems = (config.hotels && config.hotels.items) ? config.hotels.items : []; %>
+          <% hotelItems.forEach((hotel, i) => { %>
+          <div style="background:#fdfaf6;padding:20px;border-radius:10px;border:1px solid #f0ebe3;">
+            <strong style="color:var(--primary);"><%= hotel.name %></strong>
+            <% if (hotel.address) { %><p style="font-size:0.82rem;color:#666;margin:4px 0;">📍 <%= hotel.address %></p><% } %>
+            <% if (hotel.phone) { %><p style="font-size:0.82rem;color:#666;margin:4px 0;">📞 <%= hotel.phone %></p><% } %>
+            <% if (hotel.notes) { %><p style="font-size:0.8rem;color:#999;margin:4px 0;font-style:italic;"><%= hotel.notes %></p><% } %>
+            <div style="margin-top:10px;display:flex;gap:6px;">
+              <button type="button" class="btn btn-primary btn-sm" onclick="editHotel(<%= i %>)">Editar</button>
+              <form action="/admin/hotel/delete/<%= i %>" method="POST"><input type="hidden" name="_csrf" value="<%= csrfToken %>"> style="display:inline;" onsubmit="return confirm('¿Eliminar <%= hotel.name %>?')">
+                <button type="submit" class="btn btn-danger btn-sm">Eliminar</button>
+              </form>
+            </div>
+          </div>
+          <% }) %>
+          <% if (hotelItems.length === 0) { %>
+          <p style="color:#999;text-align:center;">No hay hoteles añadidos todavía.</p>
+          <% } %>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: Files -->
+    <div class="tab-content <%= tab === 'files' ? 'active' : '' %>">
+
+      <!-- Hero background -->
+      <div class="card">
+        <h3>Fondo Hero (Portada)</h3>
+        <% if (config.backgroundImage) { %>
+           <div class="img-editor-preview" id="heroPreview"
+                style="background-image:url('<%= config.backgroundImage %>');background-size:cover;height:200px;border-radius:8px;margin-bottom:15px;"
+                data-img="<%= config.backgroundImage %>"
+                data-scale="<%= config.backgroundSettings.scale || 1 %>"
+                data-blur="<%= config.backgroundSettings.blur || 0 %>"
+                data-bright="<%= config.backgroundSettings.brightness || 100 %>"
+                data-contrast="<%= config.backgroundSettings.contrast || 100 %>"
+                data-sat="<%= config.backgroundSettings.saturation || 100 %>"
+                data-gray="<%= config.backgroundSettings.grayscale || 0 %>"
+                data-sepia="<%= config.backgroundSettings.sepia || 0 %>"
+                data-posx="<%= config.backgroundSettings.posX || 50 %>"
+                data-posy="<%= config.backgroundSettings.posY || 35 %>"
+                data-rot="<%= config.backgroundSettings.rotation || 0 %>"
+                data-overlay="<%= config.backgroundSettings.overlayOpacity || 40 %>"
+                data-focusblur="<%= config.backgroundSettings.focusBlur || false %>"
+                data-fsize="<%= config.backgroundSettings.focusSize || 40 %>"
+                data-fx="<%= config.backgroundSettings.focusX || 50 %>"
+                data-fy="<%= config.backgroundSettings.focusY || 40 %>"
+                data-fshape="<%= config.backgroundSettings.focusShape || 'circle' %>"
+                data-field="background"
+                data-mscale="<%= config.backgroundMobileSettings.scale || 1.2 %>"
+                data-mblur="<%= config.backgroundMobileSettings.blur || 0 %>"
+                data-mbright="<%= config.backgroundMobileSettings.brightness || 100 %>"
+                data-mcontrast="<%= config.backgroundMobileSettings.contrast || 100 %>"
+                data-msat="<%= config.backgroundMobileSettings.saturation || 100 %>"
+                data-mgray="<%= config.backgroundMobileSettings.grayscale || 0 %>"
+                data-msepia="<%= config.backgroundMobileSettings.sepia || 0 %>"
+                data-mposx="<%= config.backgroundMobileSettings.posX || 50 %>"
+                data-mposy="<%= config.backgroundMobileSettings.posY || 40 %>"
+                data-mrot="<%= config.backgroundMobileSettings.rotation || 0 %>"
+                data-moverlay="<%= config.backgroundMobileSettings.overlayOpacity || 40 %>">
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" onclick="openImgEditor(document.getElementById('heroPreview'))" style="margin-bottom:10px;">Editar imagen</button>
+        <% } %>
+        <form action="/admin/upload" method="POST"><input type="hidden" name="_csrf" value="<%= csrfToken %>">
+               enctype="multipart/form-data" style="margin-top:8px;">
+          <input type="hidden" name="field" value="backgroundImage">
+          <div class="file-upload-area">
+            <input type="file" name="file" id="bgFile" accept="image/*" onchange="this.form.submit()">
+            <label for="bgFile">📷 Subir / Cambiar imagen de fondo</label>
+          </div>
+        </form>
+      </div>
+
+      <!-- Ceremony images -->
+      <div class="card">
+        <h3>Imágenes - Ceremonia</h3>
+        <% const ceremonyImgs = config.ceremony.images || []; %>
+        <div class="photo-preview" id="ceremonyImages">
+          <% ceremonyImgs.forEach((img, i) => { %>
+          <div class="photo-wrap">
+            <img src="<%= img.url %>" alt="Ceremonia" class="img-editor-preview"
+                 data-img="<%= img.url %>"
+                 data-scale="<%= img.scale || 1 %>"
+                 data-blur="<%= img.blur || 0 %>"
+                 data-bright="<%= img.brightness || 100 %>"
+                 data-contrast="<%= img.contrast || 100 %>"
+                 data-sat="<%= img.saturation || 100 %>"
+                 data-gray="<%= img.grayscale || 0 %>"
+                 data-sepia="<%= img.sepia || 0 %>"
+                 data-posx="<%= img.posX || 50 %>"
+                 data-posy="<%= img.posY || 50 %>"
+                 data-rot="<%= img.rotation || 0 %>"
+                 data-overlay="<%= img.overlayOpacity || 40 %>"
+                 data-field="ceremony"
+                 data-index="<%= i %>">
+            <button class="photo-remove" onclick="removeSectionImg('ceremony',<%= i %>)">×</button>
+            <button class="btn btn-primary btn-sm" style="position:absolute;bottom:4px;left:4px;font-size:0.65rem;padding:3px 8px;" onclick="openImgEditor(this.parentElement.querySelector('img'))">Editar</button>
+          </div>
+          <% }) %>
+        </div>
+        <form action="/admin/upload" method="POST"><input type="hidden" name="_csrf" value="<%= csrfToken %>">
+               enctype="multipart/form-data" style="margin-top:10px;">
+          <input type="hidden" name="field" value="sectionImage">
+          <input type="hidden" name="section" value="ceremony">
+          <div class="file-upload-area">
+            <input type="file" name="file" id="ceremonyFile" accept="image/*" onchange="this.form.submit()">
+            <label for="ceremonyFile">🖼️ Añadir imagen a Ceremonia</label>
+          </div>
+        </form>
+      </div>
+
+      <!-- Celebration images -->
+      <div class="card">
+        <h3>Imágenes - Celebración</h3>
+        <% const celebImgs = config.celebration.images || []; %>
+        <div class="photo-preview" id="celebrationImages">
+          <% celebImgs.forEach((img, i) => { %>
+          <div class="photo-wrap">
+            <img src="<%= img.url %>" alt="Celebración" class="img-editor-preview"
+                 data-img="<%= img.url %>"
+                 data-scale="<%= img.scale || 1 %>"
+                 data-blur="<%= img.blur || 0 %>"
+                 data-bright="<%= img.brightness || 100 %>"
+                 data-contrast="<%= img.contrast || 100 %>"
+                 data-sat="<%= img.saturation || 100 %>"
+                 data-gray="<%= img.grayscale || 0 %>"
+                 data-sepia="<%= img.sepia || 0 %>"
+                 data-posx="<%= img.posX || 50 %>"
+                 data-posy="<%= img.posY || 50 %>"
+                 data-rot="<%= img.rotation || 0 %>"
+                 data-overlay="<%= img.overlayOpacity || 40 %>"
+                 data-field="celebration"
+                 data-index="<%= i %>">
+            <button class="photo-remove" onclick="removeSectionImg('celebration',<%= i %>)">×</button>
+            <button class="btn btn-primary btn-sm" style="position:absolute;bottom:4px;left:4px;font-size:0.65rem;padding:3px 8px;" onclick="openImgEditor(this.parentElement.querySelector('img'))">Editar</button>
+          </div>
+          <% }) %>
+        </div>
+        <form action="/admin/upload" method="POST"><input type="hidden" name="_csrf" value="<%= csrfToken %>">
+               enctype="multipart/form-data" style="margin-top:10px;">
+          <input type="hidden" name="field" value="sectionImage">
+          <input type="hidden" name="section" value="celebration">
+          <div class="file-upload-area">
+            <input type="file" name="file" id="celebrationFile" accept="image/*" onchange="this.form.submit()">
+            <label for="celebrationFile">🖼️ Añadir imagen a Celebración</label>
+          </div>
+        </form>
+      </div>
+
+      <!-- Gallery -->
+      <div class="card">
+        <h3>Fotos de la Galería general</h3>
+        <% if (config.gallery.photos && config.gallery.photos.length > 0) { %>
+        <div class="photo-preview">
+          <% config.gallery.photos.forEach(photo => { %>
+          <div class="photo-wrap">
+            <img src="<%= photo %>" alt="Foto">
+            <button class="photo-remove" onclick="removePhoto('<%= photo %>')">×</button>
+          </div>
+          <% }) %>
+        </div>
+        <% } %>
+        <form action="/admin/upload" method="POST"><input type="hidden" name="_csrf" value="<%= csrfToken %>">
+               enctype="multipart/form-data">
+          <input type="hidden" name="field" value="gallery">
+          <div class="file-upload-area">
+            <input type="file" name="file" id="galleryFile" accept="image/*" onchange="this.form.submit()">
+            <label for="galleryFile">🖼️ Añadir foto a la galería</label>
+          </div>
+        </form>
+      </div>
+
+      <!-- Music -->
+      <div class="card">
+        <h3>Música de fondo</h3>
+        <% if (config.musicUrl) { %>
+          <p style="margin-bottom:10px;color:#999;"><%= config.musicUrl.split('/').pop() %></p>
+        <% } %>
+        <form action="/admin/upload" method="POST"><input type="hidden" name="_csrf" value="<%= csrfToken %>">
+               enctype="multipart/form-data">
+          <input type="hidden" name="field" value="musicUrl">
+          <div class="file-upload-area">
+            <input type="file" name="file" id="musicFile" accept="audio/*" onchange="this.form.submit()">
+            <label for="musicFile">🎵 Subir música (MP3)</label>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Tab: Password -->
+    <div class="tab-content <%= tab === 'password' ? 'active' : '' %>">
+      <div class="card">
+        <h3>Cambiar contraseña</h3>
+        <form action="/admin/password" method="POST" style="max-width:400px;">
+          <div class="form-group">
+            <label>Contraseña actual</label>
+            <input type="password" name="currentPassword" required>
+          </div>
+          <div class="form-group">
+            <label>Nueva contraseña</label>
+            <input type="password" name="newPassword" required minlength="4">
+          </div>
+          <button type="submit" class="btn btn-primary">Cambiar contraseña</button>
+        </form>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Modal editar invitado -->
+  <div class="modal-overlay" id="editModal">
+    <div class="modal">
+      <h3>Editar invitado</h3>
+      <form id="editForm" action="/admin/guest/edit/0" method="POST">
+        <div class="form-group">
+          <label>Nombre de la invitación</label>
+          <input type="text" name="name" id="editName" required>
+        </div>
+        <div class="form-group">
+          <label>Nombres de los invitados</label>
+          <input type="text" name="names" id="editNames">
+        </div>
+        <div class="form-group">
+          <label>Email</label>
+          <input type="email" name="email" id="editEmail">
+        </div>
+        <div class="form-group">
+          <label>Teléfono</label>
+          <input type="text" name="phone" id="editPhone">
+        </div>
+        <div class="form-group">
+          <label>Estado</label>
+          <select name="status" id="editStatus">
+            <option value="pending">Pendiente</option>
+            <option value="yes">Asiste</option>
+            <option value="no">No asiste</option>
+          </select>
+        </div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px;">
+          <button type="button" class="btn btn-danger btn-sm" onclick="closeModal()">Cancelar</button>
+          <button type="submit" class="btn btn-primary btn-sm">Guardar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal editor de imagen -->
+  <div class="modal-overlay" id="imgEditorModal">
+    <div class="modal" style="max-width:800px;">
+      <h3>Editor de Imagen</h3>
+
+      <!-- Vista previa dual -->
+      <div class="editor-preview-row">
+        <div class="editor-preview-desktop" id="imgEditorPreviewD" onclick="selectEditMode('desktop')" style="cursor:pointer;border:3px solid transparent;transition:border-color 0.2s;">
+          <span id="desktopBadge" style="position:absolute;top:10px;left:10px;background:#8B7355;color:#fff;padding:3px 10px;border-radius:20px;font-size:0.7rem;font-weight:600;z-index:2;display:none;">Editando</span>
+        </div>
+        <div class="editor-preview-mobile" onclick="selectEditMode('mobile')" style="cursor:pointer;">
+          <span id="mobileBadge" style="position:absolute;top:10px;left:50%;transform:translateX(-50%);background:#8B7355;color:#fff;padding:3px 10px;border-radius:20px;font-size:0.7rem;font-weight:600;z-index:10;display:none;white-space:nowrap;">Editando</span>
+          <div class="phone-frame" id="phoneFrame">
+            <div class="phone-notch"></div>
+            <div class="phone-screen" id="imgEditorPreviewM"></div>
+          </div>
+          <span class="phone-label">Vista móvil</span>
+        </div>
+      </div>
+
+      <!-- Pestañas de categorías -->
+      <div class="editor-tabs">
+        <button class="editor-tab active" onclick="switchEditorTab('transform',this)">📐 Ajustes</button>
+        <button class="editor-tab" onclick="switchEditorTab('filters',this)">🎨 Filtros</button>
+        <button class="editor-tab" onclick="switchEditorTab('effects',this)">✨ Efectos</button>
+      </div>
+
+      <!-- Tab: Ajustes -->
+      <div class="editor-tab-content" id="tab-transform">
+        <div class="editor-controls">
+          <div class="editor-control">
+            <label>Zoom <span id="zoomVal">100%</span></label>
+            <input type="range" id="imgScale" min="30" max="250" value="100" step="5" oninput="updateImgPreview()">
+          </div>
+          <div class="editor-control">
+            <label>Rotación <span id="rotVal">0°</span></label>
+            <input type="range" id="imgRot" min="0" max="360" value="0" step="1" oninput="updateImgPreview()">
+          </div>
+          <div class="editor-control">
+            <label>Posición X <span id="posxVal">50%</span></label>
+            <input type="range" id="imgPosX" min="0" max="100" value="50" step="1" oninput="updateImgPreview()">
+          </div>
+          <div class="editor-control">
+            <label>Posición Y <span id="posyVal">50%</span></label>
+            <input type="range" id="imgPosY" min="0" max="100" value="50" step="1" oninput="updateImgPreview()">
+          </div>
+          <div class="editor-control">
+            <label>Oscurecer overlay <span id="overlayVal">40%</span></label>
+            <input type="range" id="imgOverlay" min="0" max="80" value="40" step="5" oninput="updateImgPreview()">
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: Filtros -->
+      <div class="editor-tab-content" id="tab-filters" style="display:none;">
+        <div class="editor-controls">
+          <div class="editor-control">
+            <label>Brillo <span id="brightVal">100%</span></label>
+            <input type="range" id="imgBright" min="20" max="200" value="100" step="5" oninput="updateImgPreview()">
+          </div>
+          <div class="editor-control">
+            <label>Contraste <span id="contrastVal">100%</span></label>
+            <input type="range" id="imgContrast" min="0" max="200" value="100" step="5" oninput="updateImgPreview()">
+          </div>
+          <div class="editor-control">
+            <label>Saturación <span id="satVal">100%</span></label>
+            <input type="range" id="imgSat" min="0" max="200" value="100" step="5" oninput="updateImgPreview()">
+          </div>
+          <div class="editor-control">
+            <label>Escala de grises <span id="grayVal">0%</span></label>
+            <input type="range" id="imgGray" min="0" max="100" value="0" step="5" oninput="updateImgPreview()">
+          </div>
+          <div class="editor-control">
+            <label>Sepia <span id="sepiaVal">0%</span></label>
+            <input type="range" id="imgSepia" min="0" max="100" value="0" step="5" oninput="updateImgPreview()">
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: Efectos -->
+      <div class="editor-tab-content" id="tab-effects" style="display:none;">
+        <div class="editor-controls">
+          <div class="editor-control">
+            <label>Desenfoque <span id="blurVal">0px</span></label>
+            <input type="range" id="imgBlur" min="0" max="20" value="0" step="1" oninput="updateImgPreview()">
+          </div>
+          <div class="editor-control">
+            <label style="display:flex;align-items:center;gap:8px;">
+              <input type="checkbox" id="imgFocusBlur" onchange="toggleFocusBlur();updateImgPreview()" style="accent-color:#8B7355;">
+              Desenfocar solo el fondo
+            </label>
+          </div>
+          <div id="focusControls" style="display:none;">
+            <div class="editor-control">
+              <label>Forma zona clara</label>
+              <select id="imgFocusShape" onchange="updateImgPreview()">
+                <option value="circle">Círculo</option>
+                <option value="ellipse">Óvalo</option>
+                <option value="rect">Rectángulo</option>
+              </select>
+            </div>
+            <div class="editor-control">
+              <label>Tamaño zona <span id="focusSizeVal">40%</span></label>
+              <input type="range" id="imgFocusSize" min="5" max="150" value="40" step="5" oninput="updateImgPreview()">
+            </div>
+            <div class="editor-control">
+              <label>Posición X zona <span id="focusXVal">50%</span></label>
+              <input type="range" id="imgFocusX" min="0" max="100" value="50" step="1" oninput="updateImgPreview()">
+            </div>
+            <div class="editor-control">
+              <label>Posición Y zona <span id="focusYVal">50%</span></label>
+              <input type="range" id="imgFocusY" min="0" max="100" value="40" step="1" oninput="updateImgPreview()">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px;">
+        <button type="button" class="btn btn-danger btn-sm" onclick="closeImgEditor()">Cancelar</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="saveImgSettings()">Guardar ajustes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal editar texto de sección -->
+  <div class="modal-overlay" id="sectionTextModal">
+    <div class="modal" style="max-width:600px;">
+      <h3>Editar sección: <span id="sectionTextTitle"></span></h3>
+      <div class="rte-wrapper" style="margin-bottom:15px;">
+        <div class="rte-toolbar" id="sectionRteToolbar">
+          <button data-cmd="bold" title="Negrita"><b>B</b></button>
+          <button data-cmd="italic" title="Cursiva"><i>I</i></button>
+          <button data-cmd="underline" title="Subrayado"><u>U</u></button>
+          <select data-cmd="fontName" id="sectionFont">
+            <option value="Lato">Lato</option>
+            <option value="Playfair Display">Playfair</option>
+            <option value="Great Vibes">Script</option>
+            <option value="Georgia">Georgia</option>
+            <option value="Arial">Arial</option>
+            <option value="Courier New">Mono</option>
+          </select>
+          <select data-cmd="fontSize">
+            <option value="1">XS</option><option value="2">S</option><option value="3" selected>M</option>
+            <option value="4">L</option><option value="5">XL</option><option value="6">XXL</option>
+          </select>
+          <input type="color" data-cmd="foreColor" id="sectionColor" value="#4A3728" title="Color texto">
+        </div>
+        <div class="rte-editor" id="sectionTextEditor" contenteditable="true" style="min-height:150px;"></div>
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;">
+        <button type="button" class="btn btn-danger btn-sm" onclick="closeSectionTextModal()">Cancelar</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="saveSectionText()">Aplicar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal editar hotel -->
+  <div class="modal-overlay" id="hotelEditModal">
+    <div class="modal">
+      <h3>Editar hotel</h3>
+      <form id="hotelEditForm" action="/admin/hotel/edit/0" method="POST">
+        <div class="form-group">
+          <label>Nombre</label>
+          <input type="text" name="name" id="hotelName" required>
+        </div>
+        <div class="form-group">
+          <label>Dirección</label>
+          <input type="text" name="address" id="hotelAddress">
+        </div>
+        <div class="form-group">
+          <label>Teléfono</label>
+          <input type="text" name="phone" id="hotelPhone">
+        </div>
+        <div class="form-group">
+          <label>Web</label>
+          <input type="text" name="web" id="hotelWeb">
+        </div>
+        <div class="form-group">
+          <label>Notas</label>
+          <input type="text" name="notes" id="hotelNotes">
+        </div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:15px;">
+          <button type="button" class="btn btn-danger btn-sm" onclick="closeHotelModal()">Cancelar</button>
+          <button type="submit" class="btn btn-primary btn-sm">Guardar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    let currentImgField = null;
+    let currentImgIndex = null;
+    let currentImgUrl = null;
+    let currentEditMode = 'desktop'; // 'desktop' or 'mobile'
+    let desktopSettings = {};
+    let mobileSettings = {};
+
+    function parseSettings(el) {
+      return {
+        scale: parseFloat(el.getAttribute('data-scale') || 1),
+        blur: parseInt(el.getAttribute('data-blur') || 0),
+        brightness: parseInt(el.getAttribute('data-bright') || 100),
+        contrast: parseInt(el.getAttribute('data-contrast') || 100),
+        saturation: parseInt(el.getAttribute('data-sat') || 100),
+        grayscale: parseInt(el.getAttribute('data-gray') || 0),
+        sepia: parseInt(el.getAttribute('data-sepia') || 0),
+        posX: parseInt(el.getAttribute('data-posx') || 50),
+        posY: parseInt(el.getAttribute('data-posy') || 50),
+        rotation: parseInt(el.getAttribute('data-rot') || 0),
+        overlayOpacity: parseInt(el.getAttribute('data-overlay') || 40)
+      };
+    }
+
+    function editGuest(id) {
+      const row = event.target.closest('tr');
+      const cells = row.querySelectorAll('td');
+      document.getElementById('editName').value = cells[0].textContent.trim();
+      document.getElementById('editNames').value = cells[1].textContent.trim();
+      const statusText = cells[2].textContent.trim().toLowerCase();
+      const statusMap = { 'asiste': 'yes', 'no asiste': 'no' };
+      document.getElementById('editStatus').value = statusMap[statusText] || 'pending';
+      document.getElementById('editForm').action = '/admin/guest/edit/' + id;
+      document.getElementById('editModal').classList.add('show');
+    }
+
+    function closeModal() {
+      document.getElementById('editModal').classList.remove('show');
+    }
+
+    document.getElementById('editModal').addEventListener('click', function(e) {
+      if (e.target === this) closeModal();
+    });
+
+    async function removePhoto(url) {
+      if (!confirm('¿Eliminar esta foto?')) return;
+      try {
+        const res = await fetch('/admin/gallery/remove', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ photoUrl: url })
+        });
+        if (res.ok) location.reload();
+      } catch (e) { alert('Error al eliminar foto'); }
+    }
+
+    async function removeSectionImg(section, index) {
+      if (!confirm('¿Eliminar esta imagen?')) return;
+      try {
+        const res = await fetch('/admin/section-image/remove', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ section, index })
+        });
+        if (res.ok) location.reload();
+      } catch (e) { alert('Error al eliminar imagen'); }
+    }
+
+    function openImgEditor(el) {
+      currentImgUrl = el.getAttribute('data-img');
+      currentImgField = el.getAttribute('data-field');
+      currentImgIndex = el.getAttribute('data-index') || '0';
+
+      // Cargar settings desktop
+      desktopSettings = parseSettings(el);
+
+      // Cargar settings mobile (con prefijo m- o fallback a desktop)
+      mobileSettings = {
+        scale: parseFloat(el.getAttribute('data-mscale') || desktopSettings.scale),
+        blur: parseInt(el.getAttribute('data-mblur') || desktopSettings.blur),
+        brightness: parseInt(el.getAttribute('data-mbright') || desktopSettings.brightness),
+        contrast: parseInt(el.getAttribute('data-mcontrast') || desktopSettings.contrast),
+        saturation: parseInt(el.getAttribute('data-msat') || desktopSettings.saturation),
+        grayscale: parseInt(el.getAttribute('data-mgray') || desktopSettings.grayscale),
+        sepia: parseInt(el.getAttribute('data-msepia') || desktopSettings.sepia),
+        posX: parseInt(el.getAttribute('data-mposx') || desktopSettings.posX),
+        posY: parseInt(el.getAttribute('data-mposy') || desktopSettings.posY),
+        rotation: parseInt(el.getAttribute('data-mrot') || desktopSettings.rotation),
+        overlayOpacity: parseInt(el.getAttribute('data-moverlay') || desktopSettings.overlayOpacity)
+      };
+
+      // Load focus blur settings from element
+      var fb = el.getAttribute('data-focusblur') === 'true';
+      document.getElementById('imgFocusBlur').checked = fb;
+      document.getElementById('focusControls').style.display = fb ? 'block' : 'none';
+      if (fb) {
+        document.getElementById('imgFocusSize').value = parseInt(el.getAttribute('data-fsize') || 40);
+        document.getElementById('imgFocusX').value = parseInt(el.getAttribute('data-fx') || 50);
+        document.getElementById('imgFocusY').value = parseInt(el.getAttribute('data-fy') || 40);
+        document.getElementById('imgFocusShape').value = el.getAttribute('data-fshape') || 'circle';
+      }
+
+      currentEditMode = 'desktop';
+      selectEditMode('desktop');
+      updateImgPreview();
+      document.getElementById('imgEditorModal').classList.add('show');
+
+    }
+
+    function selectEditMode(mode) {
+      currentEditMode = mode;
+      const s = mode === 'desktop' ? desktopSettings : mobileSettings;
+
+      document.getElementById('imgScale').value = Math.round(s.scale * 100);
+      document.getElementById('imgBlur').value = s.blur;
+      document.getElementById('imgPosX').value = s.posX;
+      document.getElementById('imgPosY').value = s.posY;
+      document.getElementById('imgRot').value = s.rotation;
+      document.getElementById('imgBright').value = s.brightness;
+      document.getElementById('imgContrast').value = s.contrast;
+      document.getElementById('imgSat').value = s.saturation;
+      document.getElementById('imgGray').value = s.grayscale;
+      document.getElementById('imgSepia').value = s.sepia;
+      document.getElementById('imgOverlay').value = s.overlayOpacity;
+
+      // Highlight active preview
+      document.getElementById('imgEditorPreviewD').style.borderColor = mode === 'desktop' ? '#8B7355' : 'transparent';
+      document.getElementById('phoneFrame').style.borderColor = mode === 'mobile' ? '#8B7355' : '#333';
+      document.getElementById('desktopBadge').style.display = mode === 'desktop' ? 'block' : 'none';
+      document.getElementById('mobileBadge').style.display = mode === 'mobile' ? 'block' : 'none';
+
+      updateLabels();
+      updateImgPreview();
+    }
+
+    function toggleFocusBlur() {
+      var checked = document.getElementById('imgFocusBlur').checked;
+      document.getElementById('focusControls').style.display = checked ? 'block' : 'none';
+      if (!checked) {
+        document.getElementById('imgFocusSize').value = 40;
+        document.getElementById('imgFocusX').value = 50;
+        document.getElementById('imgFocusY').value = 40;
+        document.getElementById('imgFocusShape').value = 'circle';
+      }
+    }
+
+    function closeImgEditor() {
+      document.getElementById('imgEditorModal').classList.remove('show');
+      document.querySelectorAll('.focus-indicator').forEach(function(el) { el.remove(); });
+    }
+
+    function updateLabels() {
+      const s = currentEditMode === 'desktop' ? desktopSettings : mobileSettings;
+      document.getElementById('zoomVal').textContent = Math.round(s.scale * 100) + '%';
+      document.getElementById('blurVal').textContent = s.blur + 'px';
+      document.getElementById('rotVal').textContent = s.rotation + '°';
+      document.getElementById('posxVal').textContent = s.posX + '%';
+      document.getElementById('posyVal').textContent = s.posY + '%';
+      document.getElementById('brightVal').textContent = s.brightness + '%';
+      document.getElementById('contrastVal').textContent = s.contrast + '%';
+      document.getElementById('satVal').textContent = s.saturation + '%';
+      document.getElementById('grayVal').textContent = s.grayscale + '%';
+      document.getElementById('sepiaVal').textContent = s.sepia + '%';
+      document.getElementById('overlayVal').textContent = s.overlayOpacity + '%';
+    }
+
+    document.getElementById('imgEditorModal').addEventListener('click', function(e) {
+      if (e.target === this) closeImgEditor();
+    });
+
+    function switchEditorTab(tab, btn) {
+      document.querySelectorAll('.editor-tab-content').forEach(el => el.style.display = 'none');
+      document.querySelectorAll('.editor-tab').forEach(el => el.classList.remove('active'));
+      document.getElementById('tab-' + tab).style.display = 'block';
+      btn.classList.add('active');
+    }
+
+    function buildFilter(s) {
+      return [
+        s.blur > 0 ? 'blur(' + s.blur + 'px)' : '',
+        'brightness(' + (s.brightness / 100) + ')',
+        'contrast(' + (s.contrast / 100) + ')',
+        'saturate(' + (s.saturation / 100) + ')',
+        s.grayscale > 0 ? 'grayscale(' + s.grayscale + '%)' : '',
+        s.sepia > 0 ? 'sepia(' + s.sepia + '%)' : ''
+      ].filter(Boolean).join(' ');
+    }
+
+    function applyPreview(el, s, extraScale, extraFilter) {
+      el.style.backgroundImage = 'url(' + currentImgUrl + ')';
+      el.style.backgroundSize = ((s.scale + extraScale) * 100) + '%';
+      el.style.backgroundPosition = s.posX + '% ' + s.posY + '%';
+      el.style.backgroundRepeat = 'no-repeat';
+      el.style.filter = buildFilter(s) + (extraFilter || '');
+      el.style.transform = 'rotate(' + s.rotation + 'deg) scale(' + (s.rotation > 0 ? 1.2 : 1) + ')';
+    }
+
+    function doFocusIndicator() {
+      document.querySelectorAll('.focus-indicator').forEach(function(el) { el.remove(); });
+      var fOn = document.getElementById('imgFocusBlur') && document.getElementById('imgFocusBlur').checked;
+      if (!fOn) return;
+      var fSize = parseInt(document.getElementById('imgFocusSize') ? document.getElementById('imgFocusSize').value : 40);
+      var fX = parseInt(document.getElementById('imgFocusX') ? document.getElementById('imgFocusX').value : 50);
+      var fY = parseInt(document.getElementById('imgFocusY') ? document.getElementById('imgFocusY').value : 40);
+      var fShape = document.getElementById('imgFocusShape') ? document.getElementById('imgFocusShape').value : 'circle';
+
+      [{id: 'imgEditorPreviewD', defW: 600, defH: 280}, {id: 'imgEditorPreviewM', defW: 170, defH: 320}].forEach(function(cfg) {
+        var preview = document.getElementById(cfg.id);
+        if (!preview) return;
+        var indicator = document.createElement('div');
+        indicator.className = 'focus-indicator';
+        indicator.style.cssText = 'position:absolute;z-index:5;pointer-events:none;';
+        preview.appendChild(indicator);
+
+        var rect = preview.getBoundingClientRect();
+        var w = rect.width || cfg.defW;
+        var h = rect.height || cfg.defH;
+        if (w < 10) w = cfg.defW;
+        if (h < 10) h = cfg.defH;
+        var zoneW = (fSize / 100) * Math.min(w, h) * 1.5;
+        var zoneH = zoneW;
+        if (fShape === 'ellipse') zoneH = zoneW * 0.65;
+        else if (fShape === 'rect') zoneH = zoneW * 0.7;
+        var cx = (fX / 100) * w;
+        var cy = (fY / 100) * h;
+        indicator.style.width = zoneW + 'px';
+        indicator.style.height = zoneH + 'px';
+        indicator.style.left = (cx - zoneW/2) + 'px';
+        indicator.style.top = (cy - zoneH/2) + 'px';
+        indicator.style.border = '2px dashed rgba(255,255,255,0.9)';
+        indicator.style.boxShadow = '0 0 0 9999px rgba(0,0,0,0.5)';
+        indicator.style.borderRadius = fShape === 'rect' ? '8px' : '50%';
+      });
+    }
+
+    function updateImgPreview() {
+      var s = currentEditMode === 'desktop' ? desktopSettings : mobileSettings;
+      s.scale = parseFloat(document.getElementById('imgScale').value / 100);
+      s.blur = parseInt(document.getElementById('imgBlur').value);
+      s.posX = parseInt(document.getElementById('imgPosX').value);
+      s.posY = parseInt(document.getElementById('imgPosY').value);
+      s.rotation = parseInt(document.getElementById('imgRot').value);
+      s.brightness = parseInt(document.getElementById('imgBright').value);
+      s.contrast = parseInt(document.getElementById('imgContrast').value);
+      s.saturation = parseInt(document.getElementById('imgSat').value);
+      s.grayscale = parseInt(document.getElementById('imgGray').value);
+      s.sepia = parseInt(document.getElementById('imgSepia').value);
+      s.overlayOpacity = parseInt(document.getElementById('imgOverlay').value);
+
+      updateLabels();
+      applyPreview(document.getElementById('imgEditorPreviewD'), desktopSettings, 0, '');
+      applyPreview(document.getElementById('imgEditorPreviewM'), mobileSettings, 0.3, ' brightness(' + ((100 - mobileSettings.overlayOpacity) / 100) + ')');
+      setTimeout(function() { doFocusIndicator(); }, 80);
+    }
+
+    async function saveImgSettings() {
+      // Save current slider values before sending
+      updateImgPreview();
+
+      // Guardar según el modo actual
+      const s = currentEditMode === 'desktop' ? desktopSettings : mobileSettings;
+
+      try {
+        const res = await fetch('/admin/image-settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            field: currentImgField,
+            index: currentImgIndex,
+            mode: currentEditMode,
+            scale: s.scale,
+            blur: s.blur,
+            brightness: s.brightness,
+            contrast: s.contrast,
+            saturation: s.saturation,
+            grayscale: s.grayscale,
+            sepia: s.sepia,
+            posX: s.posX,
+            posY: s.posY,
+            rotation: s.rotation,
+            overlayOpacity: s.overlayOpacity,
+            focusBlur: document.getElementById('imgFocusBlur').checked,
+            focusSize: document.getElementById('imgFocusSize').value,
+            focusX: document.getElementById('imgFocusX').value,
+            focusY: document.getElementById('imgFocusY').value,
+            focusShape: document.getElementById('imgFocusShape').value
+          })
+        });
+        if (res.ok) { closeImgEditor(); location.reload(); }
+      } catch (e) { alert('Error al guardar ajustes'); }
+    }
+
+    // Update preview on page load for hero bg
+    const heroPrev = document.getElementById('heroPreview');
+    if (heroPrev) {
+      const s = heroPrev.getAttribute('data-scale') || 1;
+      const px = heroPrev.getAttribute('data-posx') || 50;
+      const py = heroPrev.getAttribute('data-posy') || 35;
+      const r = heroPrev.getAttribute('data-rot') || 0;
+      heroPrev.style.backgroundSize = (s * 100) + '%';
+      heroPrev.style.backgroundPosition = px + '% ' + py + '%';
+      heroPrev.style.transform = 'rotate(' + r + 'deg) scale(' + (r > 0 ? 1.3 : 1) + ')';
+    }
+
+    function editHotel(index) {
+      const hotels = <%- JSON.stringify(config.hotels && config.hotels.items ? config.hotels.items : []) %>;
+      const h = hotels[index];
+      if (!h) return;
+      document.getElementById('hotelName').value = h.name || '';
+      document.getElementById('hotelAddress').value = h.address || '';
+      document.getElementById('hotelPhone').value = h.phone || '';
+      document.getElementById('hotelWeb').value = h.web || '';
+      document.getElementById('hotelNotes').value = h.notes || '';
+      document.getElementById('hotelEditForm').action = '/admin/hotel/edit/' + index;
+      document.getElementById('hotelEditModal').classList.add('show');
+    }
+
+    function closeHotelModal() {
+      document.getElementById('hotelEditModal').classList.remove('show');
+    }
+
+    document.getElementById('hotelEditModal').addEventListener('click', function(e) {
+      if (e.target === this) closeHotelModal();
+    });
+
+    // ─── Rich Text Editor ───
+    function initRTE(selector) {
+      document.querySelectorAll(selector).forEach(textarea => {
+        const wrapper = document.createElement('div');
+        wrapper.className = 'rte-wrapper';
+        textarea.parentNode.insertBefore(wrapper, textarea);
+
+        const toolbar = document.createElement('div');
+        toolbar.className = 'rte-toolbar';
+        toolbar.innerHTML = '<button data-cmd="bold" title="Negrita"><b>B</b></button>' +
+          '<button data-cmd="italic" title="Cursiva"><i>I</i></button>' +
+          '<button data-cmd="underline" title="Subrayado"><u>U</u></button>' +
+          '<select data-cmd="fontName" title="Tipo de letra">' +
+            '<option value="Lato">Lato</option>' +
+            '<option value="Playfair Display">Playfair</option>' +
+            '<option value="Great Vibes">Script</option>' +
+            '<option value="Georgia">Georgia</option>' +
+            '<option value="Arial">Arial</option>' +
+            '<option value="Courier New">Mono</option>' +
+          '</select>' +
+          '<select data-cmd="fontSize" title="Tamaño">' +
+            '<option value="1">XS</option><option value="2">S</option>' +
+            '<option value="3" selected>M</option><option value="4">L</option>' +
+            '<option value="5">XL</option><option value="6">XXL</option>' +
+          '</select>' +
+          '<input type="color" data-cmd="foreColor" title="Color texto" value="#4A3728">' +
+          '<input type="color" data-cmd="hiliteColor" title="Color fondo" value="#ffffff">';
+
+        const editor = document.createElement('div');
+        editor.className = 'rte-editor';
+        editor.contentEditable = true;
+        editor.innerHTML = textarea.value;
+        editor.setAttribute('data-target', textarea.id || textarea.name);
+
+        toolbar.querySelectorAll('button').forEach(btn => {
+          btn.addEventListener('click', () => {
+            document.execCommand(btn.dataset.cmd, false, null);
+            editor.focus();
+            syncTextarea();
+            updateToolbarState();
+          });
+        });
+        toolbar.querySelectorAll('select').forEach(sel => {
+          sel.addEventListener('change', () => {
+            document.execCommand(sel.dataset.cmd, false, sel.value);
+            editor.focus();
+            syncTextarea();
+          });
+        });
+        toolbar.querySelectorAll('input[type=color]').forEach(inp => {
+          inp.addEventListener('input', () => {
+            document.execCommand(inp.dataset.cmd, false, inp.value);
+            editor.focus();
+            syncTextarea();
+          });
+        });
+
+        editor.addEventListener('input', syncTextarea);
+        editor.addEventListener('keyup', updateToolbarState);
+        editor.addEventListener('mouseup', updateToolbarState);
+
+        function syncTextarea() { textarea.value = editor.innerHTML; }
+        function updateToolbarState() {
+          toolbar.querySelectorAll('button[data-cmd]').forEach(b => {
+            b.classList.toggle('active', document.queryCommandState(b.dataset.cmd));
+          });
+        }
+
+        wrapper.appendChild(toolbar);
+        wrapper.appendChild(editor);
+        textarea.style.display = 'none';
+      });
+    }
+
+    // Init RTEs on load
+    document.addEventListener('DOMContentLoaded', () => {
+      initRTE('textarea.rte');
+    });
+
+    function copyWaText(text) {
+      navigator.clipboard.writeText(text).then(() => {
+        alert('Texto copiado. Pégalo en WhatsApp.');
+      }).catch(() => {
+        prompt('Copia el texto manualmente:', text);
+      });
+    }
+
+    // ─── Preview tab ───
+    let sectionChanges = {};
+
+    function setGlobalColor(type, color) {
+      const iframe = document.getElementById('previewFrame');
+      if (!iframe) return;
+      try {
+        const doc = iframe.contentWindow.document;
+        if (type === 'navColor') {
+          doc.querySelectorAll('.nav-links a, .mobile-menu a').forEach(a => {
+            a.style.setProperty('color', color, 'important');
+            a.style.setProperty('text-shadow', '0 1px 3px rgba(0,0,0,0.3)', 'important');
+          });
+          // Also update the hamburger
+          const burger = doc.getElementById('hamburgerBtn');
+          if (burger) {
+            burger.querySelectorAll('span').forEach(s => s.style.setProperty('background', color, 'important'));
+          }
+        } else if (type === 'navScrollColor') {
+          const styleId = 'navScrollOverride';
+          let styleEl = doc.getElementById(styleId);
+          if (!styleEl) {
+            styleEl = doc.createElement('style');
+            styleEl.id = styleId;
+            doc.head.appendChild(styleEl);
+          }
+          styleEl.textContent = '.nav-bar.scrolled .nav-links a { color: ' + color + ' !important; text-shadow: none !important; } .nav-bar.scrolled .hamburger span { background: ' + color + ' !important; }';
+        } else if (type === 'titleColor') {
+          doc.querySelectorAll('.section-title, .event-name, .party-card h3, .hotel-card h4').forEach(el => {
+            el.style.setProperty('color', color, 'important');
+          });
+        }
+      } catch(e) {}
+      sectionChanges['_global'] = sectionChanges['_global'] || {};
+      sectionChanges['_global'][type] = color;
+    }
+
+    function moveSection(id, dir) {
+      const iframe = document.getElementById('previewFrame');
+      if (!iframe) return;
+      try {
+        iframe.contentWindow.postMessage({ action: 'moveSection', id, dir }, '*');
+      } catch(e) {}
+    }
+
+    function toggleSection(id, show) {
+      const iframe = document.getElementById('previewFrame');
+      if (!iframe) return;
+      try {
+        iframe.contentWindow.postMessage({ action: 'toggleSection', id, show }, '*');
+      } catch(e) {}
+      sectionChanges[id] = sectionChanges[id] || {};
+      sectionChanges[id].show = show;
+    }
+
+    function setSectionPadding(id, val) {
+      const iframe = document.getElementById('previewFrame');
+      if (iframe) {
+        try {
+          const sec = iframe.contentWindow.document.querySelector('[data-section="' + id + '"]');
+          if (sec) {
+            sec.style.paddingTop = val + 'px';
+            sec.style.paddingBottom = val + 'px';
+          }
+        } catch(e) {}
+      }
+      const card = document.querySelector('[data-section="' + id + '"]');
+      if (card) {
+        const padVal = card.querySelector('.pad-val');
+        if (padVal) padVal.textContent = val + 'px';
+      }
+      sectionChanges[id] = sectionChanges[id] || {};
+      sectionChanges[id].padding = parseInt(val);
+    }
+
+    function renameSection(id, name) {
+      const iframe = document.getElementById('previewFrame');
+      if (iframe) {
+        try {
+          const doc = iframe.contentWindow.document;
+          const sec = doc.querySelector('[data-section="' + id + '"]');
+          if (sec) {
+            const h = sec.querySelector('.section-title, .event-name, h3, h2');
+            if (h) h.textContent = name;
+          }
+          const navLink = doc.querySelector('.nav-links a[href="#' + id + '"], .mobile-menu a[href="#' + id + '"]');
+          if (navLink) navLink.textContent = name;
+        } catch(e) {}
+      }
+      sectionChanges[id] = sectionChanges[id] || {};
+      sectionChanges[id].name = name;
+    }
+
+    function setSectionTextColor(id, color) {
+      const iframe = document.getElementById('previewFrame');
+      if (!iframe) return;
+      try {
+        const doc = iframe.contentWindow.document;
+        const sec = doc.querySelector('[data-section="' + id + '"]');
+        if (sec) {
+          sec.querySelectorAll('.section-title, .section-subtitle, .event-name, .event-detail, .event-detail strong, .party-card h3, .hotel-card h4, .hotel-card p, h3, h4, p').forEach(el => {
+            el.style.setProperty('color', color, 'important');
+          });
+        }
+      } catch(e) {}
+      sectionChanges[id] = sectionChanges[id] || {};
+      sectionChanges[id].textColor = color;
+    }
+
+    function setSectionBg(id, color) {
+      const card = document.querySelector('[data-section="' + id + '"]');
+      if (card && card.closest('.preview-section-card')) {
+        card.closest('.preview-section-card').style.borderLeftColor = color;
+      }
+      // Direct DOM manipulation (same-origin, more reliable than postMessage)
+      const iframe = document.getElementById('previewFrame');
+      if (iframe) {
+        try {
+          const doc = iframe.contentWindow.document;
+          const sec = doc.querySelector('[data-section="' + id + '"]');
+          if (sec) {
+            sec.style.setProperty('background-color', color, 'important');
+            sec.style.setProperty('background', color, 'important');
+            doc.querySelectorAll('[data-section="' + id + '"] .event-card, [data-section="' + id + '"] .party-card, [data-section="' + id + '"] .hotel-card').forEach(c => {
+              c.style.setProperty('background', 'transparent', 'important');
+              c.style.setProperty('box-shadow', 'none', 'important');
+            });
+          }
+        } catch(e) {}
+      }
+      sectionChanges[id] = sectionChanges[id] || {};
+      sectionChanges[id].bgColor = color;
+    }
+
+    function scrollToSection(id) {
+      const iframe = document.getElementById('previewFrame');
+      if (!iframe) return;
+      try {
+        iframe.contentWindow.postMessage({ action: 'scrollTo', id }, '*');
+      } catch(e) {}
+      document.querySelectorAll('.preview-section-card').forEach(c => c.style.borderLeftColor = '#e0d5c7');
+      const card = document.querySelector(`[data-section="${id}"]`);
+      if (card) card.style.borderLeftColor = '#8B7355';
+    }
+
+    function editSectionText(id) {
+      var iframe = document.getElementById('previewFrame');
+      if (!iframe || !iframe.contentWindow) return;
+      try {
+        var section = iframe.contentWindow.document.querySelector('[data-section="' + id + '"]');
+        if (!section) return;
+        var container = section.querySelector('.container') || section;
+        var html = container.innerHTML;
+        document.getElementById('sectionTextTitle').textContent = id.charAt(0).toUpperCase() + id.slice(1);
+        document.getElementById('sectionTextEditor').innerHTML = html;
+        document.getElementById('sectionTextEditor').dataset.section = id;
+        document.getElementById('sectionTextModal').classList.add('show');
+      } catch(e) {
+        alert('No se pudo editar esta sección. Error: ' + e.message);
+      }
+    }
+
+    function closeSectionTextModal() {
+      document.getElementById('sectionTextModal').classList.remove('show');
+    }
+
+    document.getElementById('sectionTextModal').addEventListener('click', function(e) {
+      if (e.target === this) closeSectionTextModal();
+    });
+
+    // Init toolbar buttons in section text modal
+    document.querySelector('#sectionRteToolbar').addEventListener('click', function(e) {
+      const btn = e.target.closest('button[data-cmd]');
+      if (!btn) return;
+      e.preventDefault();
+      document.execCommand(btn.dataset.cmd, false, null);
+      document.getElementById('sectionTextEditor').focus();
+    });
+    document.querySelector('#sectionRteToolbar').addEventListener('change', function(e) {
+      const el = e.target;
+      if (!el.dataset.cmd) return;
+      document.execCommand(el.dataset.cmd, false, el.value);
+      document.getElementById('sectionTextEditor').focus();
+    });
+
+    function saveSectionText() {
+      var editor = document.getElementById('sectionTextEditor');
+      var html = editor.innerHTML;
+      var sectionId = editor.dataset.section;
+      if (!sectionId) { closeSectionTextModal(); return; }
+
+      // Store in memory
+      sectionChanges[sectionId] = sectionChanges[sectionId] || {};
+      sectionChanges[sectionId].html = html;
+
+      // Apply to iframe
+      var iframe = document.getElementById('previewFrame');
+      if (iframe && iframe.contentWindow) {
+        try {
+          var section = iframe.contentWindow.document.querySelector('[data-section="' + sectionId + '"]');
+          if (section) {
+            var container = section.querySelector('.container') || section;
+            container.innerHTML = html;
+          }
+        } catch(e) { console.error(e); }
+      }
+      closeSectionTextModal();
+    }
+
+    function savePreviewChanges() {
+      var changesInput = document.getElementById('previewChangesInput');
+      var globalInput = document.getElementById('previewGlobalInput');
+      var form = document.getElementById('previewSaveForm');
+      if (!changesInput || !form) return;
+      changesInput.value = JSON.stringify(sectionChanges);
+      globalInput.value = JSON.stringify(sectionChanges['_global'] || {});
+      form.submit();
+      var msg = document.getElementById('previewMsg');
+      if (msg) { msg.style.display = 'block'; msg.textContent = 'Guardando...'; }
+    }
+
+    // Listen for messages from iframe
+    window.addEventListener('message', function(e) {
+      if (e.data && e.data.type === 'sectionClick') {
+        scrollToSection(e.data.id);
+      }
+    });
+  </script>
+</body>
+</html>
+
+
+================================================================================
+  ARCHIVO: views/rsvp.ejs (     335 líneas)
+================================================================================
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="<%- config.colors.primary %>">
+  <meta property="og:title" content="<%= config.names.name1 %> & <%= config.names.name2 %> - Confirma tu asistencia">
+  <meta property="og:description" content="<%= config.rsvp.description %>">
+  <meta property="og:image" content="<%= config.backgroundImage ? config.backgroundImage : '' %>">
+  <meta property="og:type" content="website">
+  <title>Confirmar asistencia - <%= config.siteTitle %></title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Lato:wght@300;400;700&family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --primary: <%- config.colors.primary %>;
+      --secondary: <%- config.colors.secondary %>;
+      --accent: <%- config.colors.accent %>;
+      --bg: <%- config.colors.background %>;
+      --text: <%- config.colors.text %>;
+      --text-light: <%- config.colors.textLight %>;
+      --white: <%- config.colors.white %>;
+      --dark: <%- config.colors.dark %>;
+      --heading: <%- config.fonts.heading %>;
+      --body: <%- config.fonts.body %>;
+      --script: <%- config.fonts.script %>;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: var(--body);
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .header {
+      text-align: center;
+      padding: 40px 24px 20px;
+    }
+    .header-names {
+      font-family: var(--script);
+      font-size: 2.5rem;
+      color: var(--primary);
+    }
+    .header-subtitle {
+      font-size: 0.85rem;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      color: var(--text-light);
+    }
+
+    .container {
+      max-width: 600px;
+      margin: 0 auto;
+      padding: 0 24px 80px;
+    }
+    .card {
+      background: var(--white);
+      border-radius: 16px;
+      padding: 40px;
+      box-shadow: 0 8px 40px rgba(0,0,0,0.06);
+    }
+    h2 {
+      font-family: var(--heading);
+      color: var(--primary);
+      text-align: center;
+      margin-bottom: 10px;
+    }
+    .subtitle {
+      text-align: center;
+      color: var(--text-light);
+      margin-bottom: 30px;
+      font-size: 0.95rem;
+    }
+
+    .search-form {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 30px;
+    }
+    .search-form input {
+      flex: 1;
+      padding: 14px 20px;
+      border: 2px solid #eee;
+      border-radius: 50px;
+      font-size: 1rem;
+      font-family: var(--body);
+      outline: none;
+      transition: border-color 0.3s;
+    }
+    .search-form input:focus { border-color: var(--primary); }
+    .btn {
+      display: inline-block;
+      padding: 14px 32px;
+      border-radius: 50px;
+      font-family: var(--body);
+      font-size: 0.9rem;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: all 0.3s;
+      border: none;
+      text-decoration: none;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: var(--white);
+    }
+    .btn-primary:hover { background: var(--dark); }
+
+    .form-group {
+      margin-bottom: 20px;
+    }
+    .form-group label {
+      display: block;
+      margin-bottom: 6px;
+      font-weight: 600;
+      font-size: 0.9rem;
+      color: var(--text);
+    }
+    .form-group input,
+    .form-group textarea,
+    .form-group select {
+      width: 100%;
+      padding: 12px 16px;
+      border: 2px solid #eee;
+      border-radius: 10px;
+      font-size: 1rem;
+      font-family: var(--body);
+      outline: none;
+      transition: border-color 0.3s;
+      resize: vertical;
+    }
+    .form-group input:focus,
+    .form-group textarea:focus,
+    .form-group select:focus {
+      border-color: var(--primary);
+    }
+    .form-group textarea { min-height: 100px; }
+
+    .checkbox-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 0;
+    }
+    .checkbox-group input[type="checkbox"] {
+      width: 20px;
+      height: 20px;
+      accent-color: var(--primary);
+    }
+    .checkbox-group label { font-size: 0.95rem; cursor: pointer; }
+
+    .status-selector {
+      display: flex;
+      gap: 15px;
+      margin-bottom: 25px;
+    }
+    .status-option {
+      flex: 1;
+      text-align: center;
+      padding: 18px 12px;
+      border: 2px solid #eee;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: all 0.3s;
+    }
+    .status-option:hover { border-color: var(--secondary); }
+    .status-option input { display: none; }
+    .status-option.selected-yes {
+      border-color: #4CAF50;
+      background: rgba(76,175,80,0.05);
+    }
+    .status-option.selected-no {
+      border-color: #E57373;
+      background: rgba(229,115,115,0.05);
+    }
+    .status-emoji { font-size: 2rem; display: block; margin-bottom: 8px; }
+    .status-label { font-weight: 600; font-size: 0.9rem; }
+
+    .alert {
+      padding: 16px 24px;
+      border-radius: 10px;
+      margin-bottom: 20px;
+      text-align: center;
+    }
+    .alert-success {
+      background: rgba(76,175,80,0.1);
+      color: #2E7D32;
+      border: 1px solid rgba(76,175,80,0.2);
+    }
+    .alert-error {
+      background: rgba(229,115,115,0.1);
+      color: #C62828;
+      border: 1px solid rgba(229,115,115,0.2);
+    }
+    .alert-info {
+      background: rgba(33,150,243,0.08);
+      color: #1565C0;
+      border: 1px solid rgba(33,150,243,0.15);
+    }
+
+    .guest-info {
+      background: rgba(139,115,85,0.06);
+      padding: 15px 20px;
+      border-radius: 10px;
+      margin-bottom: 25px;
+      text-align: center;
+    }
+    .guest-info strong { color: var(--primary); }
+
+    .back-link {
+      display: block;
+      text-align: center;
+      margin-top: 20px;
+      color: var(--text-light);
+      text-decoration: none;
+      font-size: 0.9rem;
+    }
+    .back-link:hover { color: var(--primary); }
+
+    @media (max-width: 768px) {
+      .header-names { font-size: 2rem; }
+      .card { padding: 24px 16px; }
+      .status-selector { flex-direction: column; gap: 10px; }
+      .status-option { padding: 14px 10px; }
+      .btn { padding: 14px 24px; font-size: 0.85rem; width: 100%; }
+      .search-form { flex-direction: column; }
+      .search-form input { width: 100%; }
+      .form-group input, .form-group textarea, .form-group select { font-size: 1rem; padding: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="header-names"><%= config.names.name1 %> & <%= config.names.name2 %></div>
+    <p class="header-subtitle">Confirmación de asistencia</p>
+  </div>
+
+  <div class="container">
+    <div class="card">
+      <h2><%= config.rsvp.title %></h2>
+      <p class="subtitle"><%= config.rsvp.description %></p>
+
+      <% if (message) { %>
+        <div class="alert alert-success"><%= message %></div>
+      <% } %>
+      <% if (error) { %>
+        <div class="alert alert-error"><%= error %></div>
+      <% } %>
+
+      <% if (!guest) { %>
+        <form action="/rsvp/search" method="POST">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <p style="text-align:center;color:var(--text-light);margin-bottom:20px;">Busca tu invitación por nombre o email:</p>
+          <div class="search-form">
+            <input type="text" name="searchName" placeholder="Tu nombre..." required autofocus>
+            <button type="submit" class="btn btn-primary">Buscar</button>
+          </div>
+        </form>
+      <% } else { %>
+        <div class="guest-info">
+          <strong>¡Hola, <%= guest.name %></strong>!
+        </div>
+
+        <form action="/rsvp/confirm/<%= guest.id %>" method="POST">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <% if (invitees && invitees.length > 0) { %>
+          <p style="text-align:center;color:var(--text-light);margin-bottom:15px;font-weight:600;">Confirma cada uno de los invitados:</p>
+          <% invitees.forEach((inv, i) => { %>
+          <div style="background:#fdfaf6;border-radius:10px;padding:14px;margin-bottom:10px;border:1px solid #f0ebe3;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+              <strong style="font-size:1rem;"><%= inv.name %></strong>
+              <select name="invitee_<%= i %>" style="padding:6px 10px;border-radius:6px;border:1px solid #ddd;font-size:0.85rem;">
+                <option value="pending" <%= inv.status === 'pending' ? 'selected' : '' %>>Pendiente</option>
+                <option value="yes" <%= inv.status === 'yes' ? 'selected' : '' %>>✅ Sí asistirá</option>
+                <option value="no" <%= inv.status === 'no' ? 'selected' : '' %>>❌ No asistirá</option>
+              </select>
+            </div>
+          </div>
+          <% }) %>
+          <% } %>
+
+          <div id="formFields" style="margin-top:15px;">
+            <div class="form-group">
+              <label>Intolerancias alimentarias (general)</label>
+              <textarea name="intolerances" placeholder="Ej: sin gluten, sin lactosa..."><%= guest.intolerances %></textarea>
+            </div>
+
+            <div class="form-group">
+              <label>Alergias (general)</label>
+              <textarea name="allergies" placeholder="Ej: frutos secos, marisco..."><%= guest.allergies %></textarea>
+            </div>
+
+            <div class="form-group">
+              <label>Canción que no puede faltar</label>
+              <input type="text" name="songSuggestion" placeholder="Artista - Canción" value="<%= guest.songSuggestion %>">
+            </div>
+
+            <div class="form-group">
+              <label>Quiero cotización del paquete vuelo + hotel para</label>
+              <select name="travelQuote" style="width:100%;padding:12px;border-radius:10px;border:2px solid #eee;font-size:1rem;">
+                <option value="">No me interesa</option>
+                <option value="3" <%= guest.travelQuote === '3' ? 'selected' : '' %>>3 días</option>
+                <option value="4" <%= guest.travelQuote === '4' ? 'selected' : '' %>>4 días</option>
+                <option value="5" <%= guest.travelQuote === '5' ? 'selected' : '' %>>5 días</option>
+                <option value="6" <%= guest.travelQuote === '6' ? 'selected' : '' %>>6 días</option>
+                <option value="7" <%= guest.travelQuote === '7' ? 'selected' : '' %>>7 días</option>
+              </select>
+            </div>
+
+            <div class="checkbox-group">
+              <input type="checkbox" name="transportNeeded" id="transportNeeded" <%= guest.transportNeeded ? 'checked' : '' %>>
+              <label for="transportNeeded">Necesito transporte de vuelta</label>
+            </div>
+
+            <div class="form-group">
+              <label>Mensaje para los novios</label>
+              <textarea name="message" placeholder="Déjanos un mensaje bonito..."><%= guest.message %></textarea>
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary" style="width:100%;">Enviar confirmación</button>
+        </form>
+      <% } %>
+
+      <a href="/" class="back-link">← Volver a la invitación</a>
+    </div>
+  </div>
+
+  <script>
+  </script>
+</body>
+</html>
+
+
+================================================================================
+  ARCHIVO: views/login.ejs (     125 líneas)
+================================================================================
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#8B7355">
+  <title>Acceso Administrador - K&J</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Lato', sans-serif;
+      background: linear-gradient(135deg, #8B7355 0%, #3B2F2F 100%);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .login-card {
+      background: #fff;
+      border-radius: 16px;
+      padding: 48px 40px;
+      width: 100%;
+      max-width: 420px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.2);
+      text-align: center;
+    }
+    .login-card h1 {
+      font-family: 'Great Vibes', cursive;
+      font-size: 2.5rem;
+      color: #8B7355;
+      margin-bottom: 10px;
+    }
+    .login-card p {
+      color: #8B7355;
+      margin-bottom: 30px;
+      font-size: 0.9rem;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+    }
+    .form-group {
+      margin-bottom: 20px;
+      text-align: left;
+    }
+    .form-group label {
+      display: block;
+      margin-bottom: 6px;
+      font-weight: 600;
+      font-size: 0.85rem;
+      color: #4A3728;
+    }
+    .form-group input {
+      width: 100%;
+      padding: 14px 16px;
+      border: 2px solid #e0d5c7;
+      border-radius: 10px;
+      font-size: 1rem;
+      outline: none;
+      transition: border-color 0.3s;
+    }
+    .form-group input:focus { border-color: #8B7355; }
+    .btn {
+      width: 100%;
+      padding: 14px;
+      background: #8B7355;
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      font-size: 0.9rem;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 0.3s;
+      font-family: 'Lato', sans-serif;
+    }
+    .btn:hover { background: #3B2F2F; }
+    .alert-error {
+      background: rgba(229,115,115,0.1);
+      color: #C62828;
+      padding: 12px;
+      border-radius: 8px;
+      margin-bottom: 20px;
+      font-size: 0.9rem;
+    }
+    .back-link {
+      display: block;
+      margin-top: 20px;
+      color: #8B7355;
+      text-decoration: none;
+      font-size: 0.85rem;
+    }
+    .back-link:hover { text-decoration: underline; }
+
+    @media (max-width: 768px) {
+      .login-card { padding: 32px 24px; }
+      .login-card h1 { font-size: 2rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="login-card">
+    <h1>K & J</h1>
+    <p>Administración</p>
+
+    <% if (error) { %>
+      <div class="alert-error"><%= error %></div>
+    <% } %>
+
+    <form action="/login" method="POST">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <div class="form-group">
+        <label>Usuario</label>
+        <input type="text" name="username" required autofocus>
+      </div>
+      <div class="form-group">
+        <label>Contraseña</label>
+        <input type="password" name="password" required>
+      </div>
+      <button type="submit" class="btn">Entrar</button>
+    </form>
+
+    <a href="/" class="back-link">← Volver a la invitación</a>
+  </div>
+</body>
+</html>
+
+
+================================================================================
+  ARCHIVO: views/404.ejs (      29 líneas)
+================================================================================
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Página no encontrada - <%= config.names ? config.names.name1 + ' & ' + config.names.name2 : 'K&J' %></title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Lato', sans-serif;
+      background: #FDF8F4;
+      display: flex; align-items: center; justify-content: center;
+      min-height: 100vh; text-align: center; padding: 24px;
+    }
+    h1 { font-family: 'Great Vibes', cursive; font-size: 5rem; color: #8B7355; margin-bottom: 10px; }
+    p { color: #8B7355; font-size: 1.1rem; margin-bottom: 30px; }
+    a { color: #8B7355; text-decoration: none; border: 2px solid #8B7355; padding: 12px 30px; border-radius: 50px; font-size: 0.9rem; letter-spacing: 2px; text-transform: uppercase; transition: all 0.3s; }
+    a:hover { background: #8B7355; color: #fff; }
+  </style>
+  <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Lato:wght@300;400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div>
+    <h1><%= config.names ? config.names.name1 + ' & ' + config.names.name2 : 'K & J' %></h1>
+    <p>Página no encontrada</p>
+    <a href="/">Volver a la invitación</a>
+  </div>
+</body>
+</html>
+

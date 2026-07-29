@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Página no encontrada - <%= config.names ? config.names.name1 + ' & ' + config.names.name2 : 'K&J' %></title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Lato', sans-serif;
+      background: #FDF8F4;
+      display: flex; align-items: center; justify-content: center;
+      min-height: 100vh; text-align: center; padding: 24px;
+    }
+    h1 { font-family: 'Great Vibes', cursive; font-size: 5rem; color: #8B7355; margin-bottom: 10px; }
+    p { color: #8B7355; font-size: 1.1rem; margin-bottom: 30px; }
+    a { color: #8B7355; text-decoration: none; border: 2px solid #8B7355; padding: 12px 30px; border-radius: 50px; font-size: 0.9rem; letter-spacing: 2px; text-transform: uppercase; transition: all 0.3s; }
+    a:hover { background: #8B7355; color: #fff; }
+  </style>
+  <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Lato:wght@300;400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div>
+    <h1><%= config.names ? config.names.name1 + ' & ' + config.names.name2 : 'K & J' %></h1>
+    <p>Página no encontrada</p>
+    <a href="/">Volver a la invitación</a>
+  </div>
+</body>
+</html>
